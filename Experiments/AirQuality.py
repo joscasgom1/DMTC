@@ -35,7 +35,7 @@ from ucimlrepo import fetch_ucirepo
 # RUN_MODE controls what gets executed:
 # "full" → full experiment (all seeds x all K), saves CSV + figures
 # "convergence" → single seed (CONVERGENCE_SEED), all K, tracks VNS convergence over time
-RUN_MODE          = "convergence"
+RUN_MODE          = "full"
 CONVERGENCE_SEED  = 42        # seed used in convergence mode
 VNS_SECONDS_CONV  = 15        # longer budget for convergence plots
 
@@ -93,32 +93,6 @@ print(corr_with_target.round(3).to_string())
 
 corr_matrix = df_filtered[candidate_cols].dropna().corr()
 
-fig, axes = plt.subplots(1, 2, figsize=(16, 6))
-ax = axes[0]
-colors_bar = ['#d73027' if v > 0 else '#4575b4' for v in corr_with_target.values]
-bars = ax.barh(corr_with_target.index, corr_with_target.values,
-               color=colors_bar, edgecolor='black', alpha=0.85)
-ax.axvline(0, color='black', linewidth=0.8)
-for bar, val in zip(bars, corr_with_target.values):
-    ax.text(val + 0.01 * np.sign(val), bar.get_y() + bar.get_height() / 2,
-            f"{val:.2f}", va='center', ha='left' if val > 0 else 'right', fontsize=9)
-ax.set_xlabel("Pearson correlation with C6H6(GT)")
-ax.set_title("Feature–target correlation", fontweight='bold')
-ax.grid(axis='x', linestyle='--', alpha=0.4)
-
-ax = axes[1]
-mask = np.triu(np.ones_like(corr_matrix, dtype=bool))
-sns.heatmap(corr_matrix, annot=True, fmt=".2f", cmap="coolwarm",
-            mask=mask, ax=ax, vmin=-1, vmax=1,
-            annot_kws={"size": 8}, linewidths=0.5)
-ax.set_title("Inter-feature correlation matrix", fontweight='bold')
-
-plt.suptitle("Feature selection analysis — Air Quality dataset", fontsize=13, fontweight='bold')
-plt.tight_layout()
-plt.savefig("fig0_feature_selection.pdf", dpi=150, bbox_inches="tight")
-plt.close()
-print("Feature selection figure saved: fig0_feature_selection.pdf")
-
 # PT08.S2(NMHC) excluded: benzene is by definition a NMHC — correlation is tautological (r=0.982).
 # RH excluded: near-zero correlation with target (r=-0.064).
 feature_cols = ['PT08.S1(CO)', 'PT08.S3(NOx)', 'PT08.S4(NO2)', 'PT08.S5(O3)', 'T', 'AH']
@@ -170,21 +144,6 @@ print(f"  Nodes            : {K}")
 print(f"  Features per node: {len(X_columns)}  ({len(feature_cols)} base + {len(X_columns)-len(feature_cols)} hour dummies)")
 print(f"  Obs per node — min: {obs_series.min()}  max: {obs_series.max()}  "
       f"mean: {obs_series.mean():.1f}  median: {obs_series.median():.0f}")
-
-# Distribution of observations per node
-fig, ax = plt.subplots(figsize=(10, 4))
-ax.bar(range(K), obs_per_node, color="#4C72B0", alpha=0.8, edgecolor="black", linewidth=0.3)
-ax.axhline(obs_series.mean(), color="red", linestyle="--", linewidth=1.5,
-           label=f"Mean = {obs_series.mean():.1f}")
-ax.set_xlabel("Node (day index)", fontsize=11)
-ax.set_ylabel("Number of records", fontsize=11)
-ax.set_title("Records per node (day)", fontweight="bold")
-ax.legend(fontsize=9)
-ax.grid(axis="y", linestyle="--", alpha=0.4)
-plt.tight_layout()
-plt.savefig("fig_node_obs.pdf", dpi=150, bbox_inches="tight")
-plt.close()
-print("Node distribution figure saved: fig_node_obs.pdf")
 
 # =============================================================================
 # 4. EVALUATION FUNCTIONS

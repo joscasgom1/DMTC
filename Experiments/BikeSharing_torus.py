@@ -1,15 +1,14 @@
 """
 Experimento: Toroide 3D (672 nodos) - Bike Sharing
 ==================================================
-Grafo: 4 Estaciones x 7 Días x 24 Horas = 672 nodos.
-Aristas: Conectividad cíclica en las 3 dimensiones (Toroide 3D).
-Comparamos 3 métodos (Sin DP, ya que es NP-Hard en 3D):
-  (A) VNS_multitask          — features SIN dimensiones estructurales
-  (B) VNS_global_learning    — features SIN dimensiones estructurales
-  (C) VNS_global_learning    — features CON dimensiones estructurales (one-hot)
+Graph: 4 Seasons x 7 Days x 24 Hours = 672 nodes.
+Methods:
+  (A) Model Selection (CB)
+  (B) Model Building (CB)
+  (C) Model Building (CA)
 Baselines:
-  - Global (K=1): Un único modelo para todo el año.
-  - Local (K=672): Un modelo independiente para cada tupla (estación, día, hora).
+  - Global (K=1)
+  - Local (K=672)
 """
 
 import numpy as np

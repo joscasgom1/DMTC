@@ -1,15 +1,9 @@
 """
 Experiment: 24h Cycle vs 3D Torus — Graph Structure Comparison
 ===============================================================
-Research question: Does toroidal neighbourhood (season x day x hour) yield
-better partitions than purely temporal neighbourhood (24-hour cycle)?
-Only MB (model building) with structural dimensions as features is studied
-(season, weekday, hr as one-hot), which is the condition where graph
-structure is most likely to make a difference.
 Methods:
   (A) VNS_MB_cycle  — MB with dims, graph = 24-hour Cycle
-  (B) VNS_MB_torus  — MB with dims, graph = 3D Torus (4x7x24 = 672 nodes), DFS init
-K values: [2, 3, 4, 6, 8, 12, 24]
+  (B) VNS_MB_torus  — MB with dims, graph = 3D Torus (4x7x24 = 672 nodes)
   - For the cycle,  K=24 is equivalent to the local model (1 node per cluster).
   - For the torus,  K=24 groups on average 28 nodes per cluster.
   → The same K lets us ask: given the same number of models,
