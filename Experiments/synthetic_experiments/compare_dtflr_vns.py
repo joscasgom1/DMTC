@@ -3,11 +3,11 @@
 #
 # Head-to-head comparison between:
 #   - DTFLR  : Distributed Spanning-Tree-based Fused Lasso Regression (R)
-#   - VNS-C1 : Multitask VNS (Python, MT_model_selection)
-#   - VNS-C2 : Global Learning VNS (Python, MT_model_building)
+#   - VNS-C1 : Model Selection
+#   - VNS-C2 : Model Building
 #
 # VNS methods are run twice:
-#   (a) with K = K estimated by DTFLR via BIC
+#   (a) with K equal to the number of clusters estimated by DTFLR
 #   (b) with K = 5 (true number of clusters)
 #
 # Data is generated in Python (numpy) and passed to R via rpy2,
@@ -20,6 +20,8 @@
 #   - C1/MT_model_selection.py  (+ C1/__init__.py)
 #   - C2/MT_model_building.py   (+ C2/__init__.py)
 #   - C2/model_proxies.py
+#
+# Scenario to be selected with parameter SCENARIO_IDX
 # =============================================================================
 import sys
 import time
@@ -71,7 +73,7 @@ except ImportError:
 #   1 → K=100, n=50    (Case C, Table 1)
 #   2 → K=50,  n=100   (Case B, Table 1)
 # =============================================================================
-SCENARIO_IDX = 0
+SCENARIO_IDX = 1
 # =============================================================================
 # GLOBAL PARAMETERS
 # =============================================================================
