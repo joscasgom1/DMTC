@@ -1,3 +1,4 @@
+import os
 """
 Experiment: 24h Cycle vs 3D Torus — Graph Structure Comparison
 ===============================================================
@@ -302,130 +303,180 @@ df_res = pd.DataFrame(results)
 df_res.to_csv("exp_cycle_vs_torus_results.csv", index=False)
 print("\n Results saved to exp_cycle_vs_torus_results.csv")
 
-# =============================================================================
-# 6. VISUALIZATIONS
-# =============================================================================
-mean_global    = df_res[df_res['method'] == 'Global']['dev_test'].mean()
-mean_local_cyc = df_res[df_res['method'] == 'Local_cycle']['dev_test'].mean()
-mean_local_tor = df_res[df_res['method'] == 'Local_torus']['dev_test'].mean()
 
-df_vns  = df_res[df_res['method'].isin(['VNS_MB_cycle', 'VNS_MB_torus'])]
-summary_test  = df_vns.groupby(['method', 'K'])['dev_test'].median().reset_index()
-summary_train = df_vns.groupby(['method', 'K'])['dev_train'].median().reset_index()
-
-method_style = {
-    "VNS_MB_cycle": ("MB + 24h Cycle",      "#4C72B0", "--", "s"),
-    "VNS_MB_torus": ("MB + 3D Torus (DFS)", "#27AE60", "--", "X"),
-}
-
-# ---- Figure 1: Median Test Deviance vs K ----
-fig, ax = plt.subplots(figsize=(11, 6))
-for method, (label, color, ls, marker) in method_style.items():
-    sub = summary_test[summary_test['method'] == method].sort_values('K')
-    if not sub.empty:
-        ax.plot(sub['K'], sub['dev_test'], label=label, color=color,
-                linestyle=ls, marker=marker, linewidth=2, markersize=7)
-
-ax.axhline(mean_global,    color='gray',    linestyle=':', linewidth=1.5,
-           label=f"Baseline Global (K=1): {mean_global:.0f}")
-ax.axhline(mean_local_cyc, color='#4C72B0', linestyle=':', linewidth=1.2,
-           label=f"Baseline Local Cycle (K=24): {mean_local_cyc:.0f}")
-ax.axhline(mean_local_tor, color='#27AE60', linestyle=':', linewidth=1.2,
-           label=f"Baseline Local Torus (K=672): {mean_local_tor:.0f}")
-ax.set_xlabel("Number of clusters K", fontsize=12)
-ax.set_ylabel("Median Test Deviance (Poisson)", fontsize=12)
-ax.set_title("24h Cycle vs 3D Torus — MB with dims\n"
-             f"({len(PARTITION_SEEDS)} seeds, cycle={VNS_SECONDS_C}s / torus={VNS_SECONDS_T}s)", fontsize=13)
-ax.legend(fontsize=10, loc='upper right')
-ax.grid(linestyle="--", alpha=0.35)
-plt.tight_layout()
-plt.savefig("fig1_cycle_vs_torus_deviance.pdf", dpi=150, bbox_inches="tight")
-plt.show()
-
-# ---- Figure 2: Boxplots per K (test deviance) ----
-fig, axes = plt.subplots(1, len(K_VALUES), figsize=(16, 5), sharey=False)
-vns_methods = ['VNS_MB_cycle', 'VNS_MB_torus']
-colors = ["#4C72B0", "#27AE60"]
-labels = ["Cycle", "Torus\n(DFS)"]
-
-for ax, k in zip(axes, K_VALUES):
-    data_boxes = [
-        df_vns[(df_vns['K'] == k) & (df_vns['method'] == m)]['dev_test'].dropna().values
-        for m in vns_methods
-    ]
-    bp = ax.boxplot(data_boxes, patch_artist=True, widths=0.5,
-                    medianprops=dict(color="black", linewidth=2))
-    for patch, color in zip(bp['boxes'], colors):
-        patch.set_facecolor(color)
-        patch.set_alpha(0.8)
-    ax.set_title(f"K={k}", fontsize=11)
-    ax.set_xticks([1, 2])
-    ax.set_xticklabels(labels, fontsize=9)
-    if ax == axes[0]:
-        ax.set_ylabel("Test Poisson Dev.")
-    ax.grid(axis='y', linestyle='--', alpha=0.4)
-
-fig.suptitle("24h Cycle vs 3D Torus — Test Deviance Distribution per K\n"
-             f"({len(PARTITION_SEEDS)} seeds, MB with dims)", fontsize=13)
-plt.tight_layout()
-plt.savefig("fig2_cycle_vs_torus_boxplots.pdf", dpi=150, bbox_inches="tight")
-plt.show()
-
-# ---- Figure 3: Relative difference torus vs cycle (test) ----
-piv_test = summary_test.pivot(index='K', columns='method', values='dev_test')
-piv_test['diff_dfs'] = (piv_test['VNS_MB_torus'] - piv_test['VNS_MB_cycle']) / piv_test['VNS_MB_cycle'] * 100
-
-x     = np.arange(len(K_VALUES))
-width = 0.4
-fig, ax = plt.subplots(figsize=(10, 5))
-ax.bar(x, piv_test['diff_dfs'].values, width,
-       label='Torus DFS vs Cycle', color='#27AE60', alpha=0.85, edgecolor='black')
-ax.axhline(0, color='black', linewidth=1)
-ax.set_xticks(x)
-ax.set_xticklabels([f"K={k}" for k in K_VALUES])
-ax.set_ylabel("Relative difference (%) vs Cycle", fontsize=11)
-ax.set_title("Does the Torus help?\n(negative = torus better than cycle)", fontsize=12)
-ax.legend(fontsize=10)
-ax.grid(axis='y', linestyle='--', alpha=0.4)
-plt.tight_layout()
-plt.savefig("fig3_torus_advantage.pdf", dpi=150, bbox_inches="tight")
-plt.show()
-
-# ---- Figure 4: Train vs Test deviance — overfitting diagnostic ----
-# If torus has lower train but higher test deviance than cycle → overfitting
-piv_train = summary_train.pivot(index='K', columns='method', values='dev_train')
-
-fig, axes = plt.subplots(1, 2, figsize=(14, 5), sharey=False)
-
-for ax, split, piv, title in zip(
-    axes,
-    ['Train', 'Test'],
-    [piv_train, piv_test],
-    ['Train Deviance (in-sample)', 'Test Deviance (out-of-sample)']
-):
+    # =============================================================================
+    # 6. VISUALIZATIONS (Embedded from graphs_experiment3_3.py)
+    # =============================================================================
+def plot_full_results():
+    import pandas as pd
+    import numpy as np
+    import matplotlib.pyplot as plt
+    
+    df = pd.read_csv("exp_cycle_vs_torus_results.csv")
+    
+    K_VALUES = [2, 3, 4, 6, 8, 12, 24]
+    
+    method_style = {
+        "VNS_MB_cycle": ("MB CA + 24h Cycle",      "#0072B2", "--", "s"),
+        "VNS_MB_torus": ("MB CA + 3D Torus ", "#009E73", "--", "X"),
+    }
+    
+    df_vns = df[df['method'].isin(['VNS_MB_cycle', 'VNS_MB_torus'])]
+    
+    # Baselines
+    mean_global    = df[df['method'] == 'Global']['dev_test'].mean()
+    mean_local_cyc = df[df['method'] == 'Local_cycle']['dev_test'].mean()
+    mean_local_tor = df[df['method'] == 'Local_torus']['dev_test'].mean()
+    
+    # =============================================================================
+    # SUMMARY TABLE
+    # =============================================================================
+    print("--- SUMMARY — TEST deviance (means per K) ---")
+    piv_test  = df_vns.groupby(['method', 'K'])['dev_test'].mean().unstack('K')
+    print(piv_test.round(2).to_string())
+    
+    print("\n--- SUMMARY — TRAIN deviance (means per K) ---")
+    piv_train = df_vns.groupby(['method', 'K'])['dev_train'].mean().unstack('K')
+    print(piv_train.round(2).to_string())
+    
+    # For figures we need long format
+    summary_test  = df_vns.groupby(['method', 'K'])['dev_test'].mean().reset_index()
+    summary_train = df_vns.groupby(['method', 'K'])['dev_train'].mean().reset_index()
+    
+    # =============================================================================
+    # FIGURE 1 — Mean Test Deviance vs K
+    # =============================================================================
+    fig, ax = plt.subplots(figsize=(11, 6))
+    
     for method, (label, color, ls, marker) in method_style.items():
-        if method in piv.columns:
-            ax.plot(K_VALUES, piv[method].values, label=label, color=color,
+        sub = summary_test[summary_test['method'] == method].sort_values('K')
+        if not sub.empty:
+            ax.plot(sub['K'], sub['dev_test'], label=label, color=color,
                     linestyle=ls, marker=marker, linewidth=2, markersize=7)
-    ax.set_xlabel("Number of clusters K", fontsize=11)
-    ax.set_ylabel(f"Median {split} Deviance", fontsize=11)
-    ax.set_title(title, fontsize=12)
-    ax.legend(fontsize=10)
+    
+    ax.axhline(mean_global,    color='black',   linestyle=':',  linewidth=1.5, label="Baseline Global (K=1)")
+    ax.axhline(mean_local_cyc, color='#D55E00', linestyle='--', linewidth=1.5, label="Baseline Local Cycle (K=24)")
+    ax.axhline(mean_local_tor, color='gray',    linestyle='-.', linewidth=1.5, label="Baseline Local Torus (K=672)")
+    
+    ax.set_xlabel("Number of clusters K", fontsize=12)
+    ax.set_ylabel("Mean Test Deviance (Poisson)", fontsize=12)
+    ax.set_title("24h Cycle vs 3D Torus — MB with dims\n(10 seeds, mean)", fontsize=13)
+    ax.legend(fontsize=10, loc='upper right')
     ax.grid(linestyle="--", alpha=0.35)
+    plt.tight_layout()
+    plt.show()
+    
+    # =============================================================================
+    # FIGURE 2 — Boxplots per K (test deviance)
+    # =============================================================================
+    vns_methods = ['VNS_MB_cycle', 'VNS_MB_torus']
+    colors      = ["#0072B2", "#009E73"]
+    box_labels  = ["Cycle", "Torus\n"]
+    
+    fig, axes = plt.subplots(1, len(K_VALUES), figsize=(16, 5), sharey=False)
+    
+    for ax, k in zip(axes, K_VALUES):
+        data_boxes = [
+            df_vns[(df_vns['K'] == k) & (df_vns['method'] == m)]['dev_test'].dropna().values
+            for m in vns_methods
+        ]
+        bp = ax.boxplot(data_boxes, patch_artist=True, widths=0.5,
+                        medianprops=dict(color="black", linewidth=2))
+        for patch, color in zip(bp['boxes'], colors):
+            patch.set_facecolor(color)
+            patch.set_alpha(0.8)
+        ax.set_title(f"K={k}", fontsize=11)
+        ax.set_xticks([1, 2])
+        ax.set_xticklabels(box_labels, fontsize=9)
+        if ax == axes[0]:
+            ax.set_ylabel("Test Poisson Dev.")
+        ax.grid(axis='y', linestyle='--', alpha=0.4)
+    
+    fig.suptitle("24h Cycle vs 3D Torus — Test Deviance Distribution per K\n(10 seeds, MB with dims)", fontsize=13)
+    plt.tight_layout()
+    plt.show()
+    
+    # =============================================================================
+    # FIGURE 3 — Relative difference torus vs cycle (test, means)
+    # =============================================================================
+    piv_test_wide = summary_test.pivot(index='K', columns='method', values='dev_test')
+    piv_test_wide['diff_dfs'] = (
+        (piv_test_wide['VNS_MB_torus'] - piv_test_wide['VNS_MB_cycle'])
+        / piv_test_wide['VNS_MB_cycle'] * 100
+    )
+    
+    x     = np.arange(len(K_VALUES))
+    width = 0.4
+    fig, ax = plt.subplots(figsize=(10, 5))
+    bars = ax.bar(x, piv_test_wide['diff_dfs'].values, width,
+                  color=['#009E73' if v <= 0 else '#E69F00'
+                         for v in piv_test_wide['diff_dfs'].values],
+                  alpha=0.85, edgecolor='black')
+    ax.axhline(0, color='black', linewidth=1)
+    ax.set_xticks(x)
+    ax.set_xticklabels([f"K={k}" for k in K_VALUES])
+    ax.set_ylabel("Relative difference (%) vs Cycle", fontsize=11)
+    ax.set_title("Does the Torus help?\n(negative = torus better than cycle, mean over seeds)", fontsize=12)
+    ax.grid(axis='y', linestyle='--', alpha=0.4)
+    
+    from matplotlib.patches import Patch
+    legend_handles = [Patch(facecolor='#009E73', alpha=0.85, label='Torus better'),
+                      Patch(facecolor='#E69F00', alpha=0.85, label='Cycle better')]
+    ax.legend(handles=legend_handles, fontsize=10)
+    plt.tight_layout()
+    plt.show()
+    
+    # =============================================================================
+    # FIGURE 4 — Train vs Test deviance (overfitting diagnostic)
+    # =============================================================================
+    piv_train_wide = summary_train.pivot(index='K', columns='method', values='dev_train')
+    
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5), sharey=True)  # ← esto falta
+    
+    for ax, split, piv, title in zip(
+        axes,
+        ['Train', 'Test'],
+        [piv_train_wide, piv_test_wide],
+        ['', '']
+    ):
+        for method, (label, color, ls, marker) in method_style.items():
+            if method in piv.columns:
+                ax.plot(K_VALUES, piv[method].values, label=label, color=color,
+                        linestyle=ls, marker=marker, linewidth=2, markersize=7)
+        ax.set_xlabel("Number of clusters K", fontsize=11)
+        ax.set_ylabel(f"Mean Poisson Deviance ({split} Set)", fontsize=11)
+        ax.set_title(title, fontsize=12)
+        ax.grid(linestyle="--", alpha=0.35)
+    
+    axes[0].legend(fontsize=10)
+    
+    plt.tight_layout()
+    os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'images'), exist_ok=True)
+    plt.savefig(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "exp3_6.pdf"), dpi=300, bbox_inches="tight")
+    plt.show()
+    
+    # =============================================================================
+    # FIGURE 5 — Computation time
+    # =============================================================================
+    time_summary = df_vns.groupby(['method', 'K'])['time'].mean().reset_index()
+    
+    x = np.arange(len(K_VALUES))
+    width = 0.35
+    fig, ax = plt.subplots(figsize=(11, 5))
+    
+    for i, (method, (label, color, ls, marker)) in enumerate(method_style.items()):
+        sub = time_summary[time_summary['method'] == method].sort_values('K')
+        ax.bar(x + (i - 0.5) * width, sub['time'].values, width,
+               label=label, color=color, alpha=0.85, edgecolor='black')
+    
+    ax.set_xticks(x)
+    ax.set_xticklabels([f"K={k}" for k in K_VALUES])
+    ax.set_xlabel("Number of clusters K", fontsize=12)
+    ax.set_ylabel("Mean computation time (seconds)", fontsize=12)
+    ax.set_title("Computation time: Cycle vs Torus\n(mean over 10 seeds)", fontsize=13)
+    ax.legend(fontsize=10)
+    ax.grid(axis='y', linestyle='--', alpha=0.4)
+    plt.tight_layout()
+    plt.show()
 
-fig.suptitle("Overfitting Diagnostic: Train vs Test Deviance\n"
-             "If torus train < cycle train but torus test > cycle test → overfitting",
-             fontsize=12)
-plt.tight_layout()
-plt.savefig("fig4_train_vs_test_overfitting.pdf", dpi=150, bbox_inches="tight")
-plt.show()
-
-# =============================================================================
-# 7. SUMMARY TABLE
-# =============================================================================
-print("\n--- FINAL SUMMARY — TEST deviance (medians per K) ---")
-print(piv_test.round(2).to_string())
-print("\n--- FINAL SUMMARY — TRAIN deviance (medians per K) ---")
-print(piv_train.round(2).to_string())
-print("\n--- Relative difference torus vs cycle — TEST (%) ---")
-print(piv_test['diff_dfs'].round(2).to_string())
+plot_full_results()

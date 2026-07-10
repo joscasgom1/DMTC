@@ -1,3 +1,4 @@
+import os
 # ===================================================
 # CALENDAR
 # ===================================================
@@ -37,7 +38,7 @@ from sklearn.model_selection import train_test_split
 # PARAMETERS
 # =============================================================================
 target_seed = 42
-target_k    = 6
+target_k    = 4
 VNS_SECONDS = 10
 
 # =============================================================================
@@ -75,7 +76,7 @@ variables_with_hr = {h: {"X": X_with_hr[hours_raw == h], "y": y_all[hours_raw ==
 # =============================================================================
 class PoissonRidgeCV(BaseEstimator, RegressorMixin):
     def __init__(self, alpha_grid=None):
-        self.alpha_grid = alpha_grid or [0.01, 0.1, 1.0, 10.0, 100.0]
+        self.alpha_grid = alpha_grid or [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0]
         self.best_alpha_ = None
         self.model_ = None
 
@@ -148,12 +149,13 @@ labels_C = solution_to_hour_labels(sol_C)
 
 fig, axes = plt.subplots(3, 1, figsize=(14, 5), sharex=True)
 titles = [
-    f"(A) MS (CB)  | K={target_k}",
-    f"(B) MB (CB)  | K={target_k}",
-    f"(C) MB (CA)  | K={target_k}",
+    f"(A) MS CB  | K={target_k}",
+    f"(B) MB CB  | K={target_k}",
+    f"(C) MB CA  | K={target_k}",
 ]
 for ax, labels, title in zip(axes, [labels_A, labels_B, labels_C], titles):
-    ax.bar(range(24), np.ones(24), color=[plt.cm.tab10(l % 10) for l in labels],
+    WONG_8 = ['#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7', '#56B4E9', '#F0E442', '#000000']
+    ax.bar(range(24), np.ones(24), color=[WONG_8[l % len(WONG_8)] for l in labels],
            edgecolor='black', linewidth=0.6)
     ax.set_yticks([])
     ax.set_ylabel(title, fontsize=9, rotation=0, labelpad=200, va='center')
@@ -163,5 +165,6 @@ axes[-1].set_xticks(range(24))
 axes[-1].set_xlabel("Hour of the day (0–23)", fontsize=11)
 fig.suptitle(f"", fontsize=13)
 plt.tight_layout()
-plt.savefig("exp3_calendar.pdf", dpi=300, bbox_inches="tight")
+os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'images'), exist_ok=True)
+plt.savefig(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "exp3_calendar.pdf"), dpi=300, bbox_inches="tight")
 plt.show()

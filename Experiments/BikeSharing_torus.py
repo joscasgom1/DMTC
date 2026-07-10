@@ -1,3 +1,4 @@
+import os
 """
 Experimento: Toroide 3D (672 nodos) - Bike Sharing
 ==================================================
@@ -50,7 +51,7 @@ from C2.model_proxies import PoissonModelProxy
 class PoissonRidgeCV(BaseEstimator, RegressorMixin):
     """Wrapper sklearn-compatible para MT_C1: busca alpha óptimo en fit()."""
     def __init__(self, alpha_grid=None):
-        self.alpha_grid = alpha_grid or [0.01, 0.1, 1.0, 10.0, 100.0]
+        self.alpha_grid = alpha_grid or [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0]
         self.best_alpha_ = None
         self.model_ = None
 
@@ -257,15 +258,15 @@ for p_idx, p_seed in enumerate(PARTITION_SEEDS):
 
     # --- INSTANT ENVIRONMENTS ---
     
-    # (A) Multitask — NO structure
-    lin_ref_A = PoissonRidgeCV(alpha_grid=[0.01, 0.1, 1.0, 10.0, 100.0])
+    # (A) MC MS — NO structure
+    lin_ref_A = PoissonRidgeCV(alpha_grid=[0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0])
     env_A = MT_C1(G, variables_no_struct, location_info, model=lin_ref_A, test_size=0.2, random_state=p_seed, loss='deviance_poisson')
 
-    # (B) Global Learning — NO structure
+    # (B) MC MB — NO structure
     proxy_B = PoissonModelProxy(alpha=1.0)
     env_B = MT_C2(G, variables_no_struct, location_info, model_proxy=proxy_B, validation_strategy="train_naive", random_state=p_seed)
 
-    # (C) Global Learning — WITH structure (Fixed variables_with_struct!)
+    # (C) MC MB — WITH structure (Fixed variables_with_struct!)
     proxy_C = PoissonModelProxy(alpha=1.0)
     env_C = MT_C2(G, variables_with_struct, location_info, model_proxy=proxy_C, validation_strategy="train_naive", random_state=p_seed)
 
@@ -278,7 +279,7 @@ for p_idx, p_seed in enumerate(PARTITION_SEEDS):
     results.append({"seed": p_seed, "K": 1,   "method": "Global_with_struct", "dev": dev_global_C})
     results.append({"seed": p_seed, "K": 672, "method": "Local_no_struct",    "dev": dev_local_B})
 
-    print(f"  Baselines → Global SIN struct: {dev_global_B:.2f} | Global CON struct: {dev_global_C:.2f} | Local: {dev_local_B:.2f}")
+    print(f"  Baselines → Global CB: {dev_global_B:.2f} | Global CA: {dev_global_C:.2f} | Local: {dev_local_B:.2f}")
 
     # --- K LOOP ---
     for k in K_VALUES:
@@ -290,7 +291,7 @@ for p_idx, p_seed in enumerate(PARTITION_SEEDS):
         sol_A  = env_A.VNS(init_A, max_seconds=VNS_SECONDS, report_test=False, random_state=p_seed)
         t_A = time.time() - t0
         dev_A = test_deviance_multitask(env_A, sol_A)
-        print(f"    (A) VNS Multitask (sin struct) : Dev={dev_A:.2f}  ({t_A:.1f}s)")
+        print(f"    (A) VNS MS CB : Dev={dev_A:.2f}  ({t_A:.1f}s)")
 
         # ---- (B) VNS Global Learning (WITHOUT struct) ----
         t0 = time.time()
@@ -298,7 +299,7 @@ for p_idx, p_seed in enumerate(PARTITION_SEEDS):
         sol_B  = env_B.VNS(init_B, max_seconds=VNS_SECONDS, random_state=p_seed)
         t_B = time.time() - t0
         dev_B = test_deviance_global(env_B, sol_B)
-        print(f"    (B) VNS Global    (sin struct) : Dev={dev_B:.2f}  ({t_B:.1f}s)")
+        print(f"    (B) VNS MB CB : Dev={dev_B:.2f}  ({t_B:.1f}s)")
 
         # ---- (C) VNS Global Learning (WITH struct) -> CORRECTED ----
         t0 = time.time()
@@ -308,7 +309,7 @@ for p_idx, p_seed in enumerate(PARTITION_SEEDS):
         sol_C  = env_C.VNS(init_C, max_seconds=VNS_SECONDS, random_state=p_seed)
         t_C = time.time() - t0
         dev_C = test_deviance_global(env_C, sol_C)
-        print(f"    (C) VNS Global    (con struct) : Dev={dev_C:.2f}  ({t_C:.1f}s)")
+        print(f"    (C) VNS MB CA : Dev={dev_C:.2f}  ({t_C:.1f}s)")
 
         # Save results (Fixed name to VNS_global_with_struct)
         results += [
@@ -334,38 +335,123 @@ mean_global_with = df_res[df_res['method'] == 'Global_with_struct']['dev'].mean(
 mean_local = df_res[df_res['method'] == 'Local_no_struct']['dev'].mean()
 
 # Corrected C method name here as well
-method_style = {
-    "VNS_multitask_no_struct": ("MS (sin dims)", "#4C72B0", "--", "s"),
-    "VNS_global_no_struct":    ("MB (sin dims)", "#DD8452", "--", "D"),
-    "VNS_global_with_struct":  ("MB (con dims)", "#27AE60", "--", "X"),
-}
 
 # Graph: Median Deviance vs K
 df_vns = df_res[df_res['K'].isin(K_VALUES)]
-summary = df_vns.groupby(['method', 'K'])['dev'].median().reset_index()
-
-fig, ax = plt.subplots(figsize=(11, 6))
-
-for method, (label, color, ls, marker) in method_style.items():
-    sub = summary[summary['method'] == method].sort_values('K')
-    if not sub.empty:
-        ax.plot(sub['K'], sub['dev'], label=label, color=color, linestyle=ls, marker=marker, linewidth=2, markersize=7)
-
-# Baselines
-ax.axhline(mean_global_no, color='#4C72B0', linestyle=':', linewidth=1.5, label=f"Baseline Global (Sin dims): {mean_global_no:.0f}")
-ax.axhline(mean_global_with, color='#27AE60', linestyle=':', linewidth=1.5, label=f"Baseline Global (Con dims): {mean_global_with:.0f}")
-ax.axhline(mean_local, color='#DD8452', linestyle=':', linewidth=1.5, label=f"Baseline Local (K=672): {mean_local:.0f}")
-
-ax.set_xlabel("Número de clusters K", fontsize=12)
-ax.set_ylabel("Test Deviance media (Poisson)", fontsize=12)
-ax.set_title("Toroide 3D (672 nodos) – Deviance vs K\n(5 semillas, VNS 20s)", fontsize=13)
-ax.legend(fontsize=10, loc='upper right')
-ax.grid(linestyle="--", alpha=0.35)
-
-plt.tight_layout()
-plt.savefig("fig1_toroide3D_deviance.pdf", dpi=150, bbox_inches="tight")
-plt.show()
 
 print("\n--- RESUMEN FINAL DE MEDIANAS ---")
 summary_final = df_vns.groupby(['method', 'K'])['dev'].median().unstack('K')
 print(summary_final.round(2).to_string())
+    # =============================================================================
+    # 6. VISUALIZATIONS (Embedded from graphs_experiment3_2.py)
+    # =============================================================================
+def plot_full_results():
+    import pandas as pd
+    import numpy as np
+    import matplotlib.pyplot as plt
+    
+    df = pd.read_csv("exp_toroide3D_results.csv")
+    
+    K_VALUES = [4, 12, 24, 48, 96, 150, 500]
+    
+    method_style = {
+        "VNS_multitask_no_struct": ("MS CB", "#0072B2", "--", "s"),
+        "VNS_global_no_struct":    ("MB CB", "#E69F00", "--", "D"),
+        "VNS_global_with_struct":  ("MB CA", "#CC79A7", "--", "X"),
+    }
+    
+    df_vns = df[df['K'].isin(K_VALUES)]
+    
+    # Baselines
+    mean_global_no   = df[df['method'] == 'Global_no_struct']['dev'].mean()
+    mean_global_with = df[df['method'] == 'Global_with_struct']['dev'].mean()
+    mean_local       = df[df['method'] == 'Local_no_struct']['dev'].mean()
+    
+    # =============================================================================
+    # SUMMARY TABLE
+    # =============================================================================
+    print("--- SUMMARY (means over seeds) ---")
+    summary_final = df_vns.groupby(['method', 'K'])['dev'].mean().unstack('K')
+    print(summary_final.round(2).to_string())
+    
+    # =============================================================================
+    # FIGURE 1 — Mean Deviance vs K
+    # =============================================================================
+    summary = df_vns.groupby(['method', 'K'])['dev'].mean().reset_index()
+    
+    fig, ax = plt.subplots(figsize=(11, 6))
+    
+    for method, (label, color, ls, marker) in method_style.items():
+        sub = summary[summary['method'] == method].sort_values('K')
+        if not sub.empty:
+            ax.plot(sub['K'], sub['dev'], label=label, color=color,
+                    linestyle=ls, marker=marker, linewidth=2, markersize=7)
+    
+    ax.axhline(mean_global_no,   color='black',   linestyle=':',  linewidth=1.5, label="Global Baseline (CB)")
+    ax.axhline(mean_global_with, color='gray',    linestyle='--', linewidth=1.5, label="Global Baseline (CA)")
+    ax.axhline(mean_local,       color='#D55E00', linestyle='-.', linewidth=1.5, label="Local Baseline (CB)")
+    
+    ax.set_xlabel("Number of clusters K", fontsize=12)
+    ax.set_ylabel("Mean Poisson Deviance (Test Set)", fontsize=12)
+    ax.set_title("", fontsize=13)
+    ax.legend(fontsize=10, loc='upper right')
+    ax.grid(linestyle="--", alpha=0.35)
+    plt.tight_layout()
+    os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'images'), exist_ok=True)
+    plt.savefig(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "exp3_4.pdf"), dpi=300, bbox_inches="tight")
+    plt.show()
+    
+    # =============================================================================
+    # FIGURE 2 — Boxplots per K
+    # =============================================================================
+    methods = list(method_style.keys())
+    labels  = [v[0] for v in method_style.values()]
+    colors  = [v[1] for v in method_style.values()]
+    
+    fig, axes = plt.subplots(1, len(K_VALUES), figsize=(20, 6), sharey=False)
+    
+    for ax, k in zip(axes, K_VALUES):
+        subset = df_vns[df_vns['K'] == k]
+        data_boxes = [subset[subset['method'] == m]['dev'].dropna().values for m in methods]
+        bp = ax.boxplot(data_boxes, patch_artist=True, widths=0.5,
+                        medianprops=dict(color="black", linewidth=2))
+        for patch, color in zip(bp['boxes'], colors):
+            patch.set_facecolor(color)
+            patch.set_alpha(0.8)
+        ax.set_title(f"K = {k}", fontsize=10)
+        ax.set_xticks(range(1, len(methods) + 1))
+        ax.set_xticklabels(["MS\nCB", "MB\nCB", "MB\nCA"], fontsize=8)
+        if ax == axes[0]:
+            ax.set_ylabel("Mean Poisson Deviance (Test Set)")
+        ax.grid(axis='y', linestyle='--', alpha=0.4)
+    
+    fig.suptitle("", fontsize=13)
+    plt.tight_layout()
+    plt.show()
+    
+    # =============================================================================
+    # FIGURE 3 — Computation time per method and K
+    # =============================================================================
+    time_summary = df_vns.groupby(['method', 'K'])['time'].mean().reset_index()
+    
+    x = np.arange(len(K_VALUES))
+    width = 0.25
+    
+    fig, ax = plt.subplots(figsize=(13, 6))
+    
+    for i, (method, (label, color, ls, marker)) in enumerate(method_style.items()):
+        sub = time_summary[time_summary['method'] == method].sort_values('K')
+        ax.bar(x + (i - 1) * width, sub['time'].values, width,
+               label=label, color=color, alpha=0.85, edgecolor='black')
+    
+    ax.set_xticks(x)
+    ax.set_xticklabels([f"K={k}" for k in K_VALUES])
+    ax.set_xlabel("Number of clusters K", fontsize=12)
+    ax.set_ylabel("Mean computation time (seconds)", fontsize=12)
+    ax.set_title("", fontsize=13)
+    ax.legend(fontsize=10)
+    ax.grid(axis='y', linestyle='--', alpha=0.4)
+    plt.tight_layout()
+    plt.show()
+
+plot_full_results()

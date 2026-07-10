@@ -1,12 +1,13 @@
+import os
 """
 Experiment: 24-Hour Cycle - Bike Sharing
 =========================================
 Graph: Cycle of 24 nodes (hours 0-23)
 Each node h: all dataset records where hr == h
 We compare 3 methods:
-  (A) MT_model_selection         — features WITHOUT hour
-  (B) MT_model_building    — features WITHOUT hour
-  (C) MT_model_building    — features WITH hour (one-hot)
+  (A) MT_model_selection CB
+  (B) MT_model_building  CB
+  (C) MT_model_building  CA
 + Their optimal DP variants to measure the optimality gap.
 + Global (K=1) and Local (K=24) baselines to anchor the scale.
 """
@@ -56,7 +57,7 @@ class PoissonRidgeCV(BaseEstimator, RegressorMixin):
     """sklearn-compatible wrapper for MT_C1: searches for optimal alpha in fit()."""
     
     def __init__(self, alpha_grid=None):
-        self.alpha_grid = alpha_grid or [0.01, 0.1, 1.0, 10.0, 100.0]
+        self.alpha_grid = alpha_grid or [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0]
         self.best_alpha_ = None
         self.model_ = None
 
@@ -305,7 +306,7 @@ for p_idx, p_seed in enumerate(PARTITION_SEEDS):
     # ------------------------------------------------------------------
 
     # (A) Model selection — without hour
-    lin_ref_h = PoissonRidgeCV(alpha_grid=[0.01, 0.1, 1.0, 10.0, 100.0])
+    lin_ref_h = PoissonRidgeCV(alpha_grid=[0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0])
     
 
     # (B) Model building — without hour
@@ -453,131 +454,470 @@ df_res = pd.DataFrame(results)
 df_res.to_csv("exp_ciclo24_results.csv", index=False)
 print("\nResults saved to exp_ciclo24_results.csv")
 
+
+    # =============================================================================
+    # 6. VISUALIZATIONS (Embedded from graphs_experiment3_1.py)
+    # =============================================================================
+def plot_full_results():
+    import pandas as pd
+    import numpy as np
+    import matplotlib.pyplot as plt
+    
+    df = pd.read_csv("exp_ciclo24_results.csv")
+    
+    K_VALUES = [2, 3, 4, 6, 8, 12]
+    
+    method_style = {
+        "DP_multitask_no_hr":  ("DP MS CB",   "#1f4e79", "-",  "o"),
+        "VNS_multitask_no_hr": ("MS CB",      "#0072B2", "--", "s"),
+        "DP_global_no_hr":     ("DP MB CB",   "#7b2d00", "-",  "^"),
+        "VNS_global_no_hr":    ("MB CB",      "#E69F00", "--", "D"),
+        "DP_global_with_hr":   ("DP MB CA", "#145A32", "-",  "P"),
+        "VNS_global_with_hr":  ("MB CA",    "#CC79A7", "--", "X"),
+    }
+    
+    df_vns_dp = df[df['K'].isin(K_VALUES)]
+    
+    # Baselines
+    # Baselines — están en la columna 'mse', no en 'Poisson Dev.'
+    mean_global_no_hr   = df[df['method'] == 'Global_no_hr']['mse'].mean()
+    mean_global_with_hr = df[df['method'] == 'Global_with_hr']['mse'].mean()
+    mean_local_no_hr    = df[df['method'] == 'Local_no_hr']['mse'].mean()
+    mean_local_with_hr  = df[df['method'] == 'Local_with_hr']['mse'].mean()
+    mean_local_with_hr  = df[df['method'] == 'Local_with_hr']['mse'].mean()
+    mean_local  = df[df['method'] == 'Local_with_hr']['mse'].mean()
+    
+    # =============================================================================
+    # 1. SUMMARY TABLE
+    # =============================================================================
+    print("--- SUMMARY (means over seeds) ---")
+    summary_final = df_vns_dp.groupby(['method', 'K'])['Poisson Dev.'].mean().unstack('K')
+    vns_only = summary_final.loc[[m for m in method_style.keys() if 'VNS' in m]]
+    print(vns_only.round(2).to_string())
+    
+    # =============================================================================
+    # 2. LINE PLOT — Mean Poisson Dev. vs K
+    # =============================================================================
+    # ---- Figure 1: Mean Poisson Dev. vs K ----
+    summary = df_vns_dp.groupby(['method', 'K'])['Poisson Dev.'].mean().reset_index()
+    
+    fig, ax = plt.subplots(figsize=(11, 6))
+    
+    for method, (label, color, ls, marker) in method_style.items():
+        sub = summary[summary['method'] == method].sort_values('K')
+        if sub.empty:
+            continue
+        ax.plot(sub['K'], sub['Poisson Dev.'],
+                label=label, color=color, linestyle=ls, marker=marker,
+                linewidth=2, markersize=7)
+    
+    ax.axhline(mean_global_no_hr,   color='black',   linestyle=':',  linewidth=1.5,
+               label="Global Baseline (CB)")
+    ax.axhline(mean_global_with_hr, color='gray',    linestyle='--', linewidth=1.5,
+               label="Global Baseline (CA)")
+    ax.axhline(mean_local,          color='#8B0000', linestyle='-.', linewidth=1.5,
+               label="Local Baseline")
+    
+    ax.set_xlabel("Number of clusters K", fontsize=12)
+    ax.set_ylabel("Mean Poisson Deviance (Test Set)", fontsize=12)
+    ax.set_title("", fontsize=13)
+    ax.legend(fontsize=9, loc='upper right')
+    ax.grid(linestyle="--", alpha=0.35)
+    plt.tight_layout()
+    os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'images'), exist_ok=True)
+    plt.savefig(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "exp3_1.pdf"), dpi=300, bbox_inches="tight")
+    plt.show()
+    # =============================================================================
+    # 3. BOXPLOTS POR K
+    # =============================================================================
+    
+    vns_methods = ["VNS_multitask_no_hr", "VNS_global_no_hr", "VNS_global_with_hr"]
+    vns_labels  = ["MS\nCB", "MB\nCB", "MB\nCA"]
+    vns_colors  = ["#0072B2", "#E69F00", "#CC79A7"]
+    
+    fig, axes = plt.subplots(1, len(K_VALUES), figsize=(18, 6), sharey=False)
+    
+    for ax, k in zip(axes, K_VALUES):
+        subset = df_vns_dp[df_vns_dp['K'] == k]
+        data_boxes = [subset[subset['method'] == m]['Poisson Dev.'].dropna().values for m in vns_methods]
+        bp = ax.boxplot(data_boxes, patch_artist=True, widths=0.5,
+                        medianprops=dict(color="black", linewidth=2))
+        for patch, color in zip(bp['boxes'], vns_colors):
+            patch.set_facecolor(color)
+            patch.set_alpha(0.8)
+        ax.set_title(f"K = {k}", fontsize=11)
+        ax.set_xticks(range(1, len(vns_methods) + 1))
+        ax.set_xticklabels(vns_labels, fontsize=8)
+        if ax == axes[0]:
+            ax.set_ylabel("Mean Poisson Deviance (Test Set)")
+        ax.grid(axis='y', linestyle='--', alpha=0.4)
+    
+    fig.suptitle("",
+                 fontsize=13)
+    plt.tight_layout()
+    os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'images'), exist_ok=True)
+    plt.savefig(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "exp3_2.pdf"), dpi=300, bbox_inches="tight")
+    plt.show()
+    
+    # =============================================================================
+    # 4. BAR PLOT — Gap VNS vs DP (means)
+    # =============================================================================
+    K_VALUES = [2, 3, 4, 6, 8, 12]
+    df_vns = df[df['K'].isin(K_VALUES) & df['method'].isin(
+        ["VNS_multitask_no_hr", "VNS_global_no_hr", "VNS_global_with_hr"]
+    )]
+    
+    method_labels = {
+        "VNS_multitask_no_hr": "MS CB",
+        "VNS_global_no_hr":    "MB CB",
+        "VNS_global_with_hr":  "MB CA",
+    }
+    colors = {"gap": "#0072B2", "gap_train": "#E69F00"}
+    
+    fig, axes = plt.subplots(1, len(K_VALUES), figsize=(18, 5), sharey=True)
+    
+    for ax, k in zip(axes, K_VALUES):
+        subset = df_vns[df_vns['K'] == k]
+        methods = list(method_labels.keys())
+        n = len(methods)
+        x = np.arange(n)
+        width = 0.35
+    
+        for i, method in enumerate(methods):
+            m_data = subset[subset['method'] == method]
+            for j, (gap_col, label, color) in enumerate(
+                [("gap", "Test gap", "#0072B2"), ("gap_train", "Train gap", "#E69F00")]
+            ):
+                vals = m_data[gap_col].dropna().values
+                bp = ax.boxplot(vals, positions=[x[i] + (j - 0.5) * width],
+                                widths=width * 0.8, patch_artist=True,
+                                medianprops=dict(color="black", linewidth=1.5))
+                bp['boxes'][0].set_facecolor(color)
+                bp['boxes'][0].set_alpha(0.8)
+    
+        ax.axhline(0, color='black', linewidth=1)
+        ax.set_title(f"K = {k}", fontsize=11)
+        ax.set_xticks(x)
+        ax.set_xticklabels([method_labels[m] for m in methods], fontsize=8)
+        if ax == axes[0]:
+            ax.set_ylabel("Gap (%) relative to DP optimum", fontsize=11)
+        ax.grid(axis='y', linestyle='--', alpha=0.4)
+    
+    # Leyenda manual
+    from matplotlib.patches import Patch
+    handles = [Patch(facecolor="#0072B2", alpha=0.8, label="Test gap"),
+               Patch(facecolor="#E69F00", alpha=0.8, label="Train gap")]
+    fig.legend(handles=handles, fontsize=10, loc='upper left', bbox_to_anchor=(1.0, 1.0))
+    fig.suptitle("",
+                 fontsize=13)
+    plt.tight_layout()
+    plt.show()
+    
+    # Ultima figura
+    K_VALUES = [2, 3, 4, 6, 8, 12]
+    df_vns = df[df['K'].isin(K_VALUES) & df['method'].isin(
+        ["VNS_multitask_no_hr", "VNS_global_no_hr", "VNS_global_with_hr"]
+    )]
+    
+    method_labels = {
+        "VNS_multitask_no_hr": "MS\nCB",
+        "VNS_global_no_hr":    "MB\nCB",
+        "VNS_global_with_hr":  "MB\nCA",
+    }
+    methods  = list(method_labels.keys())
+    colors   = ["#0072B2", "#E69F00", "#CC79A7"]
+    
+    fig, axes = plt.subplots(2, len(K_VALUES), figsize=(18, 8), sharey='row')
+    
+    for col, k in enumerate(K_VALUES):
+        subset = df_vns[df_vns['K'] == k]
+    
+        for row, (gap_col, row_label) in enumerate([("gap", "Test gap"), ("gap_train", "Train gap")]):
+            ax = axes[row, col]
+            data_boxes = [subset[subset['method'] == m][gap_col].dropna().values for m in methods]
+    
+            bp = ax.boxplot(data_boxes, patch_artist=True, widths=0.5,
+                            medianprops=dict(color="black", linewidth=2))
+            for patch, color in zip(bp['boxes'], colors):
+                patch.set_facecolor(color)
+                patch.set_alpha(0.8)
+    
+            ax.axhline(0, color='black', linewidth=1)
+            ax.grid(axis='y', linestyle='--', alpha=0.4)
+            ax.set_xticks(range(1, len(methods) + 1))
+    
+            if row == 0:
+                ax.set_title(f"K = {k}", fontsize=11)
+                ax.set_xticklabels([])
+            else:
+                ax.set_xticklabels([method_labels[m] for m in methods], fontsize=8)
+    
+            if col == 0:
+                ax.set_ylabel(f"{row_label}\nGap (%) vs DP", fontsize=10)
+    
+    # Leyenda
+    from matplotlib.patches import Patch
+    handles = [Patch(facecolor=c, alpha=0.8, label=method_labels[m])
+               for m, c in zip(methods, colors)]
+    fig.legend(handles=handles, fontsize=10, loc='upper right',
+               bbox_to_anchor=(1.0, 1.0), bbox_transform=fig.transFigure)
+    
+    fig.suptitle("",
+                 fontsize=13)
+    plt.tight_layout(rect=[0, 0, 0.88, 1])  # deja espacio a la derecha para la leyenda
+    os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'images'), exist_ok=True)
+    plt.savefig(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "exp3_3.pdf"), dpi=300, bbox_inches="tight")
+    plt.show()
+    
+    # =================================================
+    # tiempos
+    # =================================================
+    dp_methods = {
+        "DP_multitask_no_hr": ("MS CB",   "#1f4e79"),
+        "DP_global_no_hr":    ("MB CB",   "#7b2d00"),
+        "DP_global_with_hr":  ("MB CA", "#145A32"),
+    }
+    vns_methods = {
+        "VNS_multitask_no_hr": ("MS CB",   "#0072B2"),
+        "VNS_global_no_hr":    ("MB CB",   "#E69F00"),
+        "VNS_global_with_hr":  ("MB CA", "#CC79A7"),
+    }
+    
+    df_k = df[df['K'].isin(K_VALUES)]
+    x = np.arange(len(K_VALUES))
+    width = 0.13
+    
+    fig, axes = plt.subplots(1, 3, figsize=(18, 5), sharey=True)
+    titles = ["MS CB", "MB CB", "MB CA"]
+    
+    dp_vns_pairs = [
+        ("DP_multitask_no_hr", "VNS_multitask_no_hr", "#1f4e79", "#0072B2"),
+        ("DP_global_no_hr",    "VNS_global_no_hr",    "#7b2d00", "#E69F00"),
+        ("DP_global_with_hr",  "VNS_global_with_hr",  "#145A32", "#CC79A7"),
+    ]
+    
+    # Colores amigables para daltónicos
+    c_vns_solve = "#E69F00"
+    c_dp_precomp = "#56B4E9"
+    c_dp_solve = "#009E73"
+    c_dp_total = "#0072B2"
+    
+    for ax, (dp_m, vns_m, _, _), title in zip(axes, dp_vns_pairs, titles):
+        dp_data  = df_k[df_k['method'] == dp_m].groupby('K')[['time_precompute', 'time_solve']].mean().reindex(K_VALUES)
+        vns_data = df_k[df_k['method'] == vns_m].groupby('K')['time'].mean().reindex(K_VALUES)
+    
+        dp_total = dp_data['time_precompute'] + dp_data['time_solve']
+    
+        # Líneas
+        ax.plot(x, vns_data.values, label='VNS — solving', color=c_vns_solve, linestyle='--', marker='s', linewidth=2)
+        ax.plot(x, dp_data['time_precompute'].values, label='DP — precomputing', color=c_dp_precomp, linestyle=':', marker='x', linewidth=2)
+        ax.plot(x, dp_data['time_solve'].values, label='DP — solving', color=c_dp_solve, linestyle='-', marker='o', linewidth=2)
+        ax.plot(x, dp_total.values, label='DP — total', color=c_dp_total, linestyle='-.', marker='D', linewidth=2)
+    
+        ax.set_xticks(x)
+        ax.set_xticklabels(K_VALUES)
+        ax.set_xlabel("Number of clusters K", fontsize=11)
+        ax.set_title(title, fontsize=12)
+        ax.grid(axis='y', linestyle='--', alpha=0.4)
+        ax.legend(fontsize=8, loc='best')
+        if ax == axes[0]:
+            ax.set_ylabel("Time (seconds)", fontsize=11)
+    
+    plt.tight_layout()
+    os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'images'), exist_ok=True)
+    plt.savefig(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "exp3_times.pdf"), dpi=300, bbox_inches="tight")
+    plt.show()
+    
+    # ══════════════════════════════════════════════════════════════════════════════
+    # FIGURA: Comparativa de Gaps Train vs Test (2 filas, 3 métodos)
+    # ══════════════════════════════════════════════════════════════════════════════
+    
+    print("── Figura: Comparativa de Gaps (Train vs Test)")
+    
+    # Crear figura con 2 filas compartiendo el eje X y el eje Y (misma escala)
+    fig, axes = plt.subplots(2, 1, figsize=(11, 7), sharex=True, sharey=True)
+    
+    # Definir los métodos VNS, sus etiquetas y los colores que ya usas
+    vns_methods = [
+        ("VNS_multitask_no_hr", "MS CB", "#0072B2"),
+        ("VNS_global_no_hr",    "MB CB", "#E69F00"),
+        ("VNS_global_with_hr",  "MB CA", "#CC79A7")
+    ]
+    
+    vns_names = [m[0] for m in vns_methods]
+    df_gaps = df[df['method'].isin(vns_names)]
+    
+    # Calculamos la mediana de los gaps por método y K
+    gap_med = df_gaps.groupby(['method', 'K'])[['gap_train', 'gap']].median().reset_index()
+    
+    width = 0.25  # Un poco más estrechas para que quepan 3 barras
+    x = np.arange(len(K_VALUES))
+    offsets = [-width, 0, width] # Izquierda, Centro, Derecha
+    
+    # ─── FILA SUPERIOR: TRAIN ───
+    ax_train = axes[0]
+    for i, (meth_id, label, color) in enumerate(vns_methods):
+        # Extraer los datos ordenados por K para asegurar alineación
+        sub = gap_med[gap_med['method'] == meth_id].sort_values('K')
+        ax_train.bar(x + offsets[i], sub['gap_train'].values, width, 
+                     label=label, color=color, alpha=0.85, edgecolor="black")
+    
+    ax_train.axhline(0, color="black", linewidth=1.2)
+    ax_train.set_ylabel("Gap (%) — Train Set", fontsize=12)
+    # Leyenda con 3 columnas (ncol=3) para que quede en una sola línea horizontal
+    ax_train.legend(fontsize=11, loc="upper left", ncol=3)
+    ax_train.grid(axis="y", linestyle="--", alpha=0.4)
+    
+    # ─── FILA INFERIOR: TEST ───
+    ax_test = axes[1]
+    for i, (meth_id, label, color) in enumerate(vns_methods):
+        sub = gap_med[gap_med['method'] == meth_id].sort_values('K')
+        ax_test.bar(x + offsets[i], sub['gap'].values, width, 
+                    color=color, alpha=0.85, edgecolor="black")
+    
+    ax_test.axhline(0, color="black", linewidth=1.2)
+    ax_test.set_xticks(x)
+    ax_test.set_xticklabels([f"K = {k}" for k in K_VALUES], fontsize=11)
+    ax_test.set_ylabel("Gap (%) — Test Set", fontsize=12)
+    ax_test.set_xlabel("Number of clusters K", fontsize=12)
+    ax_test.grid(axis="y", linestyle="--", alpha=0.4)
+    
+    # Ajustes finales sin títulos (perfecto para LaTeX)
+    plt.tight_layout()
+    os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'images'), exist_ok=True)
+    plt.savefig(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "exp3_gap.pdf"), dpi=150, bbox_inches="tight")
+    plt.show()
+    
+    # =============================================================================
+    # NUEVAS FIGURAS — Líneas media Poisson Dev. vs K  (Test y Train)
+    # Equivalente a fig2 / fig4 del experimento 2, con 3 VNS + 3 DP por figura.
+    # Los baselines no tienen Poisson Dev. en el CSV (solo mse), por lo que
+    # estas figuras muestran únicamente los 6 métodos VNS/DP.
+    # =============================================================================
+    
+    line_style_full = {
+        "DP_multitask_no_hr":  ("DP MS CB",  "#1f4e79", "-",  "o"),
+        "VNS_multitask_no_hr": ("MS CB",     "#0072B2", "--", "s"),
+        "DP_global_no_hr":     ("DP MB CB",  "#7b2d00", "-",  "^"),
+        "VNS_global_no_hr":    ("MB CB",     "#E69F00", "--", "D"),
+        "DP_global_with_hr":   ("DP MB CA",  "#145A32", "-",  "P"),
+        "VNS_global_with_hr":  ("MB CA",     "#CC79A7", "--", "X"),
+    }
+    
+    def _lineplot_pd(metric_col, ylabel, fname):
+        """Figura de líneas: media sobre seeds de metric_col vs K (6 métodos)."""
+        summary = (df_vns_dp[df_vns_dp['method'].isin(line_style_full.keys())]
+                   .groupby(['method', 'K'])[metric_col]
+                   .mean()
+                   .reset_index())
+    
+        fig, ax = plt.subplots(figsize=(11, 6))
+    
+        for method, (label, color, ls, marker) in line_style_full.items():
+            sub = summary[summary['method'] == method].sort_values('K')
+            if sub.empty:
+                continue
+            ax.plot(sub['K'], sub[metric_col],
+                    label=label, color=color, linestyle=ls, marker=marker,
+                    linewidth=2, markersize=7)
+    
+        ax.set_xlabel("Number of clusters K", fontsize=12)
+        ax.set_ylabel(ylabel, fontsize=12)
+        ax.set_title("", fontsize=13)
+        ax.legend(fontsize=9, loc='upper right')
+        ax.grid(linestyle="--", alpha=0.35)
+        plt.tight_layout()
+        images_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'images')
+        os.makedirs(images_dir, exist_ok=True)
+        path = os.path.join(images_dir, fname)
+        plt.savefig(path, dpi=300, bbox_inches="tight")
+        plt.show()
+        print(f"  Guardada: {path}")
+    
+    print("── Nueva Fig A: Media Poisson Dev. (Test) vs K")
+    _lineplot_pd(
+        metric_col='Poisson Dev.',
+        ylabel="Mean Poisson Deviance (Test Set)",
+        fname="exp3_lineplot_test_pd.pdf",
+    )
+    
+    print("── Nueva Fig B: Media Poisson Dev. (Train) vs K")
+    _lineplot_pd(
+        metric_col='train_dev',
+        ylabel="Mean Poisson Deviance (Train Set)",
+        fname="exp3_lineplot_train_pd.pdf",
+    )
+    
+    # ══════════════════════════════════════════════════════════════════════════════
+    # FIG COMBINADA: Train Poisson Dev (izq) y Test Poisson Dev (der)
+    # ══════════════════════════════════════════════════════════════════════════════
+    
+    print("── Figura Combinada: Mean Train Poisson Dev. (izq) y Mean Test Poisson Dev. (der)")
+    
+    # Calculamos las medias agrupando por método y K para Train y Test
+    summary_train = (df_vns_dp[df_vns_dp['method'].isin(line_style_full.keys())]
+                     .groupby(['method', 'K'])['train_dev'].mean().reset_index())
+    
+    summary_test = (df_vns_dp[df_vns_dp['method'].isin(line_style_full.keys())]
+                    .groupby(['method', 'K'])['Poisson Dev.'].mean().reset_index())
+    
+    # Creamos la figura con 1 fila y 2 columnas, compartiendo el eje Y
+    fig, axes = plt.subplots(1, 2, figsize=(14, 6), sharey=False)
+    
+    # ─── IZQUIERDA: Train (Antigua Fig B) ───
+    for method, (label, color, ls, marker) in line_style_full.items():
+        sub = summary_train[summary_train['method'] == method].sort_values('K')
+        if not sub.empty:
+            axes[0].plot(sub['K'], sub['train_dev'], label=label, color=color,
+                         linestyle=ls, marker=marker, linewidth=2, markersize=7)
+    
+    axes[0].set_xlabel("Number of clusters K", fontsize=12)
+    axes[0].set_ylabel("Mean Poisson Deviance (Train Set)", fontsize=12)
+    axes[0].legend(fontsize=9, loc='upper right')
+    axes[0].grid(linestyle="--", alpha=0.35)
+    # (Sin título)
+    
+    # ─── DERECHA: Test (Antigua Fig A) ───
+    for method, (label, color, ls, marker) in line_style_full.items():
+        sub = summary_test[summary_test['method'] == method].sort_values('K')
+        if not sub.empty:
+            axes[1].plot(sub['K'], sub['Poisson Dev.'], label=label, color=color,
+                         linestyle=ls, marker=marker, linewidth=2, markersize=7)
+    
+    axes[1].set_xlabel("Number of clusters K", fontsize=12)
+    # Colocamos la etiqueta en el eje Y para diferenciar, aunque comparta los ticks
+    axes[1].set_ylabel("Mean Poisson Deviance (Test Set)", fontsize=12)
+    axes[1].legend(fontsize=9, loc='upper right')
+    axes[1].grid(linestyle="--", alpha=0.35)
+    # (Sin título)
+    
+    plt.tight_layout()
+    os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'images'), exist_ok=True)
+    plt.savefig(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "exp3_7.pdf"), dpi=300, bbox_inches="tight")
+    plt.show()
+
+
+plot_full_results()
+
+
 # =============================================================================
-# 6. VISUALIZATIONS
+# 7. HEATMAP OF CLUSTER ASSIGNMENT PER HOUR (Embedded from heatmap_bike.py)
 # =============================================================================
-
-# ---- Color palette and labels ----
-method_style = {
-    "DP_multitask_no_hr":  ("DP MS (no hr)",  "#1f4e79", "-",  "o"),
-    "VNS_multitask_no_hr": ("MS (no hr)",     "#4C72B0", "--", "s"),
-    "DP_global_no_hr":     ("DP MB (no hr)",  "#7b2d00", "-",  "^"),
-    "VNS_global_no_hr":    ("MB (no hr)",     "#DD8452", "--", "D"),
-    "DP_global_with_hr":   ("DP MB (with hr)","#145A32", "-",  "P"),
-    "VNS_global_with_hr":  ("MB (with hr)",   "#27AE60", "--", "X"),
-}
-
-# Baseline means for reference lines
-mean_global_no_hr   = df_res[df_res['method'] == 'Global_no_hr']['Poisson Dev.'].mean()
-mean_global_with_hr = df_res[df_res['method'] == 'Global_with_hr']['Poisson Dev.'].mean()
-mean_local_no_hr    = df_res[df_res['method'] == 'Local_no_hr']['Poisson Dev.'].mean()
-mean_local_with_hr  = df_res[df_res['method'] == 'Local_with_hr']['Poisson Dev.'].mean()
-
-# ---- Figure 1: Median MSE vs K (all methods) ----
-df_vns_dp = df_res[df_res['K'].isin(K_VALUES)]
-summary = df_vns_dp.groupby(['method', 'K'])['Poisson Dev.'].median().reset_index()
-
-fig, ax = plt.subplots(figsize=(11, 6))
-
-for method, (label, color, ls, marker) in method_style.items():
-    sub = summary[summary['method'] == method].sort_values('K')
-    if sub.empty:
-        continue
-    ax.plot(sub['K'], sub['Poisson Dev.'],
-            linestyle=ls, marker=marker, linewidth=2, markersize=7)
-
-ax.axhline(mean_global_no_hr,   color='#4C72B0', linestyle=':', linewidth=1.2,
-           label=f"Baseline Global no hr ({mean_global_no_hr:.0f})")
-ax.axhline(mean_global_with_hr, color='#27AE60', linestyle=':', linewidth=1.2,
-           label=f"Baseline Global with hr ({mean_global_with_hr:.0f})")
-ax.axhline(mean_local_no_hr,    color='#DD8452', linestyle=':', linewidth=1.2,
-           label=f"Baseline Local no hr ({mean_local_no_hr:.0f})")
-
-ax.set_xlabel("Number of clusters K", fontsize=12)
-ax.set_title("24h Cycle – Bike Sharing: Poisson Dev. vs K\n(10 seeds, Poisson Ridge)", fontsize=13)
-ax.set_ylabel("Mean Test Deviance (Poisson)", fontsize=12)
-ax.legend(fontsize=9, loc='upper right')
-ax.grid(linestyle="--", alpha=0.35)
-plt.tight_layout()
-plt.savefig("fig1_pd_vs_K.pdf", dpi=150, bbox_inches="tight")
-plt.show()
-
-# ---- Figure 2: Boxplots per K ----
-vns_methods  = ["VNS_multitask_no_hr", "VNS_global_no_hr", "VNS_global_with_hr"]
-vns_labels   = ["MS\n(no hr)", "MB\n(no hr)", "MB\n(with hr)"]
-vns_colors   = ["#4C72B0", "#DD8452", "#27AE60"]
-
-fig, axes = plt.subplots(1, len(K_VALUES), figsize=(18, 6), sharey=False)
-
-for ax, k in zip(axes, K_VALUES):
-    subset = df_vns_dp[df_vns_dp['K'] == k]
-    data_boxes = [subset[subset['method'] == m]['Poisson Dev.'].dropna().values for m in vns_methods]
-    bp = ax.boxplot(data_boxes, patch_artist=True, widths=0.5,
-                    medianprops=dict(color="black", linewidth=2))
-    for patch, color in zip(bp['boxes'], vns_colors):
-        patch.set_facecolor(color)
-        patch.set_alpha(0.8)
-    ax.set_title(f"K = {k}", fontsize=11)
-    ax.set_xticks(range(1, len(vns_methods) + 1))
-    ax.set_xticklabels(vns_labels, fontsize=8)
-    if ax == axes[0]:
-        ax.set_ylabel("Test Poisson Dev.")
-    ax.grid(axis='y', linestyle='--', alpha=0.4)
-
-fig.suptitle("24h Cycle – Bike Sharing: Poisson Dev. Distribution per K and VNS Method\n(10 seeds)",
-             fontsize=13)
-plt.tight_layout()
-plt.savefig("fig2_boxplots_mse.pdf", dpi=150, bbox_inches="tight")
-plt.show()
-
-# ---- Figure 3: Optimality gap VNS vs DP ----
-gap_methods = [
-    ("VNS_multitask_no_hr",  "MS (no hr)",     "#4C72B0"),
-    ("VNS_global_no_hr",     "MB (no hr)",     "#DD8452"),
-    ("VNS_global_with_hr",   "MB (with hr)",   "#27AE60"),
-]
-
-gap_summary = df_vns_dp.groupby(['method', 'K'])['gap'].median().reset_index()
-
-x = np.arange(len(K_VALUES))
-width = 0.25
-fig, ax = plt.subplots(figsize=(11, 5))
-
-for i, (method, label, color) in enumerate(gap_methods):
-    sub = gap_summary[gap_summary['method'] == method].sort_values('K')
-    ax.bar(x + (i - 1) * width, sub['gap'].values, width,
-           label=label, color=color, alpha=0.85, edgecolor='black')
-
-ax.axhline(0, color='black', linewidth=1)
-ax.set_xticks(x)
-ax.set_xticklabels([f"K={k}" for k in K_VALUES])
-ax.set_ylabel("Median gap (%) relative to optimal DP", fontsize=11)
-ax.set_title("Optimality gap VNS vs DP – 24h Cycle Bike Sharing", fontsize=13)
-ax.legend(fontsize=10)
-ax.grid(axis='y', linestyle='--', alpha=0.4)
-plt.tight_layout()
-plt.savefig("fig3_gap_optimalidad.pdf", dpi=150, bbox_inches="tight")
-plt.show()
-
-# ---- Figure 4: Heatmap of cluster assignment per hour (seed 42, K=6) ----
-# Visually shows how each method groups the hourly cycle
 target_seed = 42
-target_k    = 6
+target_k    = 4
 
 print(f"\n--- Re-running solution seed={target_seed} K={target_k} for heatmap ---")
-lin_ref_h = PoissonRidgeCV(alpha_grid=[0.01, 0.1, 1.0, 10.0, 100.0])
+lin_ref_h = PoissonRidgeCV(alpha_grid=[0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 50.0, 100.0])
 env_heat_A = MT_C1(G, variables_no_hr, location_info,
                    model=lin_ref_h, test_size=0.2,
                    random_state=target_seed, loss='deviance_poisson')
 
-# (B) Global Learning Poisson — without hour
 proxy_heat_B = PoissonRidgeProxy(alpha=1.0)
 env_heat_B   = MT_C2(G, variables_no_hr, location_info,
                      model_proxy=proxy_heat_B,
                      validation_strategy="train_naive",
                      random_state=target_seed)
 
-# (C) Global Learning Poisson — with hour
 proxy_heat_C = PoissonRidgeProxy(alpha=1.0)
 env_heat_C   = MT_C2(G, variables_with_hr, location_info,
                      model_proxy=proxy_heat_C,
@@ -592,15 +932,16 @@ sol_hB  = env_heat_B.VNS(init_hB, max_seconds=VNS_SECONDS, random_state=target_s
 init_hC = env_heat_C.generate_dfs_cut_initial_solution(k_clusters=target_k, seed=target_seed)
 sol_hC  = env_heat_C.VNS(init_hC, max_seconds=VNS_SECONDS, random_state=target_seed)
 
+# HEATMAP
+# =============================================================================
 def solution_to_hour_labels(solution, n_hours=24):
-    """Map each hour to its cluster ID, then remap IDs canonically
-    (sorted by minimum hour in cluster) so colors are consistent across methods."""
+    """Remap cluster IDs canonicamente por hora mínima para consistencia de colores."""
     raw_labels = np.zeros(n_hours, dtype=int)
     for cid, data in solution.items():
         for node in data['nodes']:
             raw_labels[node] = cid
-    # Canonical remap: cluster with smallest min-hour gets label 0, etc.
-    unique_cids = sorted(set(raw_labels), key=lambda c: min(h for h in range(n_hours) if raw_labels[h] == c))
+    unique_cids = sorted(set(raw_labels),
+                         key=lambda c: min(h for h in range(n_hours) if raw_labels[h] == c))
     remap = {old: new for new, old in enumerate(unique_cids)}
     return np.array([remap[l] for l in raw_labels])
 
@@ -608,33 +949,30 @@ labels_A = solution_to_hour_labels(sol_hA)
 labels_B = solution_to_hour_labels(sol_hB)
 labels_C = solution_to_hour_labels(sol_hC)
 
+print(f"\nA (MS no hr):   {labels_A.tolist()}")
+print(f"B (MB no hr):   {labels_B.tolist()}")
+print(f"C (MB with hr): {labels_C.tolist()}")
+
 fig, axes = plt.subplots(3, 1, figsize=(14, 5), sharex=True)
 titles = [
-    f"(A) MS — no hour  | K={target_k}",
-    f"(B) MB — no hour  | K={target_k}",
-    f"(C) MB — with hour | K={target_k}",
+    f"(A) MS CB  | K={target_k}",
+    f"(B) MB CB  | K={target_k}",
+    f"(C) MB CA | K={target_k}",
 ]
 for ax, labels, title in zip(axes, [labels_A, labels_B, labels_C], titles):
-    ax.bar(range(24), np.ones(24), color=[plt.cm.tab10(l % 10) for l in labels],
+    WONG_8 = ['#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7', '#56B4E9', '#F0E442', '#000000']
+    ax.bar(range(24), np.ones(24),
+           color=[WONG_8[l % len(WONG_8)] for l in labels],
            edgecolor='black', linewidth=0.6)
     ax.set_yticks([])
-    ax.set_ylabel(title, fontsize=9, rotation=0, labelpad=200, va='center')
+    ax.set_ylabel(title, fontsize=14, rotation=0, labelpad=120, va='center')
     ax.set_xlim(-0.5, 23.5)
 
 axes[-1].set_xticks(range(24))
 axes[-1].set_xlabel("Hour of the day (0–23)", fontsize=11)
-fig.suptitle(f"Hourly groupings – 24h Cycle Bike Sharing (seed={target_seed})", fontsize=13)
+fig.suptitle(f"", fontsize=13)
 plt.tight_layout()
-plt.savefig("fig4_clusters_por_hora.pdf", dpi=150, bbox_inches="tight")
+os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'images'), exist_ok=True)
+plt.savefig(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "exp3_clusters.pdf"), dpi=150, bbox_inches="tight")
+print("\nGuardado: exp3_clusters.pdf")
 plt.show()
-
-# =============================================================================
-# 7. SUMMARY TABLE
-# =============================================================================
-print("\n--- FINAL SUMMARY (medians across seeds) ---")
-all_methods = list(method_style.keys())
-summary_final = df_vns_dp.groupby(['method', 'K'])['Poisson Dev.'].median().unstack('K')
-# VNS only
-vns_only = summary_final.loc[[m for m in all_methods if 'VNS' in m]]
-print(vns_only.round(2).to_string())
-
