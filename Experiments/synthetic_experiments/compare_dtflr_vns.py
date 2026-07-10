@@ -1,3 +1,4 @@
+import os
 # =============================================================================
 # compare_dtflr_vns.py
 #
@@ -73,7 +74,7 @@ except ImportError:
 #   1 → K=100, n=50    (Case C, Table 1)
 #   2 → K=50,  n=100   (Case B, Table 1)
 # =============================================================================
-SCENARIO_IDX = 1
+SCENARIO_IDX = 0
 # =============================================================================
 # GLOBAL PARAMETERS
 # =============================================================================
@@ -527,7 +528,7 @@ def plot_convergence_times(all_results: list, label: str, save_path: str = None)
     ax.set_title(f"VNS convergence times — {label}", fontweight="bold")
     ax.grid(axis="y", linestyle="--", alpha=0.4)
     plt.tight_layout()
-    out = save_path or f"convergence_times_{label.replace(' ', '_')}.png"
+    out = save_path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "images", f"convergence_times_{label.replace(' ', '_')}.pdf")
     plt.savefig(out, format="pdf", bbox_inches="tight")
     plt.close()
     print(f"Convergence time figure saved: {out}")
@@ -683,12 +684,10 @@ def plot_results(agg: dict, label: str, save_path: str = None):
     colors = ["#2196F3", "#9C27B0", "#4CAF50", "#FF9800", "#F44336"]
     metrics = [
         ("mse",       "MSE(β)"),
-        ("graph_mse", "MSE(graph)"),
-        ("test_gMSE", "test MSE(graph)"),
         ("sens",      "Sensitivity (pairs)"),
         ("spec",      "Specificity (pairs)"),
     ]
-    fig, axes = plt.subplots(1, 5, figsize=(26, 5))
+    fig, axes = plt.subplots(1, 3, figsize=(16, 5))
     fig.suptitle(f"Comparison — {label}", fontsize=14, fontweight="bold")
     for ax, (metric, ylabel) in zip(axes, metrics):
         data  = [agg[m][metric]["values"] for m in methods if agg[m][metric]["values"]]
@@ -711,7 +710,7 @@ def plot_results(agg: dict, label: str, save_path: str = None):
     fig.legend(handles=legend_elements, loc="upper center",
            bbox_to_anchor=(0.5, 1.08), ncol=len(methods), fontsize=9)
     plt.tight_layout(rect=[0, 0, 1, 0.95])
-    out = save_path or f"comparison_{label.replace(' ', '_')}.pdf"
+    out = save_path or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "images", f"comparison_{label.replace(' ', '_')}.pdf")
     plt.savefig(out, format="pdf", bbox_inches="tight")
     plt.close()
     print(f"Figure saved: {out}")
