@@ -41,7 +41,7 @@ from ucimlrepo import fetch_ucirepo
 # RUN_MODE controls what gets executed:
 # "full" → full experiment (all seeds x all K), saves CSV + figures
 # "convergence" → single seed (CONVERGENCE_SEED), all K, tracks VNS convergence over time
-RUN_MODE          = "convergence"
+RUN_MODE          = "full"
 CONVERGENCE_SEED  = 42        # seed used in convergence mode
 VNS_SECONDS_CONV  = 15        # longer budget for convergence plots
 
@@ -376,7 +376,7 @@ if RUN_MODE == "convergence":
     os.makedirs(os.path.dirname(output_plot), exist_ok=True)
     plt.savefig(output_plot, dpi=150, bbox_inches="tight")
     plt.close()
-    print(f"Gráfica generada exitosamente y guardada como '{output_plot}'")
+    print(f"saved as '{output_plot}'")
 
 else:  # RUN_MODE == "full"
 
@@ -558,7 +558,7 @@ else:  # RUN_MODE == "full"
         test_methods  = {k: v for k, v in STYLE.items() if k.startswith("mse_test")}
         train_methods = {k: v for k, v in STYLE.items() if k.startswith("mse_train")}
 
-        print("── Figura 1: Boxplots Test MSE por K")
+        print("── Figura 1: Boxplots Test MSE by K")
         boxplot_by_k(df, test_methods, "MSE (Test Set)",
                      "Test MSE by number of clusters K", "fig1_boxplots_test_mse.pdf")
 
@@ -593,16 +593,16 @@ else:  # RUN_MODE == "full"
                 ("Local Baseline", mean_local_train, "#D55E00")
             ]
 
-        print("── Figura 2: Media Test MSE vs K")
+        print("── Figura 2: Mean Test MSE vs K")
         lineplot_mean(df, test_methods, "MSE (Test Set)",
                         "Mean Test MSE vs K", "fig2_mean_test_mse_vs_K.pdf", 
                         baselines=test_baselines)
 
-        print("── Figura 3: Boxplots Train MSE por K")
+        print("── Figura 3: Boxplots Train MSE by K")
         boxplot_by_k(df, train_methods, "MSE (Train Set)",
                      "", "fig3_boxplots_train_mse.pdf")
 
-        print("── Figura 4: Media Train MSE vs K")
+        print("── Figura 4: Mean Train MSE vs K")
         lineplot_mean(df, train_methods, "MSE (Train Set)",
                         "Mean Train MSE vs K", "fig4_mean_train_mse_vs_K.pdf",
                         baselines=train_baselines)
@@ -638,7 +638,7 @@ else:  # RUN_MODE == "full"
                     "",
                     "fig6_gap_train.pdf")
 
-        print("── Figura 7: Comparativa de tiempos (barras apiladas media)")
+        print("── Figura 7: Comparative of times (stacked bars average)")
         med_times = df.groupby("K")[[
             "time_precomp_c1", "time_dp_solve_c1",
             "time_precomp_c2", "time_dp_solve_c2",
@@ -668,11 +668,11 @@ else:  # RUN_MODE == "full"
                 ax.text(p, total + 0.3, f"{total:.1f}s", ha="center", va="bottom", fontsize=6.5,
                         rotation=90)
             legend_patches.append(
-                mpatches.Patch(facecolor=c_solve, edgecolor="black", label=f"{label.replace(chr(10),' ')} — resolución")
+                mpatches.Patch(facecolor=c_solve, edgecolor="black", label=f"{label.replace(chr(10),' ')} — solving")
             )
             if col_precomp:
                 legend_patches.append(
-                    mpatches.Patch(facecolor=c_pre, edgecolor="black", label=f"{label.replace(chr(10),' ')} — precomputo")
+                    mpatches.Patch(facecolor=c_pre, edgecolor="black", label=f"{label.replace(chr(10),' ')} — computation")
                 )
         ax.set_xticks(x)
         ax.set_xticklabels([f"K = {k}" for k in K_VALUES], fontsize=11)
@@ -683,7 +683,7 @@ else:  # RUN_MODE == "full"
         plt.tight_layout()
         save(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "fig7_time_comparison_stacked.pdf"))
 
-        print("── Figura 8: Línea de tiempos media vs K")
+        print("── Figura 8: Average time lines vs K")
         fig, axes = plt.subplots(1, 2, figsize=(15, 5), sharey=True)
         time_panels = [
             (axes[0], "MS", [
@@ -713,7 +713,7 @@ else:  # RUN_MODE == "full"
         plt.tight_layout()
         save(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "fig8_time_lines_vs_K.pdf"))
 
-        print("── Figura 9: Ratio tiempo VNS / tiempo total DP")
+        print("── Figura 9: Ratio time VNS / total DP time")
         med = df.groupby("K")[
             ["time_vns_c1", "time_dp_total_c1",
              "time_vns_c2", "time_dp_total_c2"]
@@ -727,24 +727,24 @@ else:  # RUN_MODE == "full"
                 label="VNS MB / DP MB (total)")
         ax.axhline(1, color="black", linewidth=1, linestyle=":")
         ax.fill_between(med.index, 0, 1, alpha=0.07, color="green")
-        ax.text(K_VALUES[-1], 0.5, "VNS más rápido", ha="right", va="center",
+        ax.text(K_VALUES[-1], 0.5, "VNS faster", ha="right", va="center",
                 color="green", fontsize=9, style="italic")
-        ax.set_xlabel("K (número de clusters)", fontsize=12)
+        ax.set_xlabel("K (number of clusters)", fontsize=12)
         ax.set_ylabel("Ratio  t_VNS / t_DP_total", fontsize=12)
-        ax.set_title("¿Cuánto tiempo consume VNS respecto al DP completo?\n(ratio < 1 → VNS más rápido)", fontsize=12)
+        ax.set_title("How much time does VNS consume compared to full DP?\n(ratio < 1 → VNS faster)", fontsize=12)
         ax.legend(fontsize=10)
         ax.grid(linestyle="--", alpha=0.4)
         plt.tight_layout()
         save(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "fig9_time_ratio_vns_vs_dp.pdf"))
 
-        print("── Figura 10: Boxplots de tiempos por K")
+        print("── Figure 10: Boxplots of times by K")
         time_cols_c1 = {
-            "time_precomp_c1":  ("DP Precomputo MS",  "#6fa8d0"),
-            "time_dp_solve_c1": ("DP Resolución MS",  COLOR_DP_C1),
-            "time_vns_c1":      ("VNS Resolución MS", COLOR_VNS_C1),
+            "time_precomp_c1":  ("DP Precomputation MS",  "#6fa8d0"),
+            "time_dp_solve_c1": ("DP Solving MS",  COLOR_DP_C1),
+            "time_vns_c1":      ("VNS Solving MS", COLOR_VNS_C1),
         }
         time_cols_c2 = {
-            "time_precomp_c2":  ("DP Precomputo MB",  "#f5c99a"),
+            "time_precomp_c2":  ("DP Precomputation MB",  "#f5c99a"),
             "time_dp_solve_c2": ("DP Resolución MB",  COLOR_DP_C2),
             "time_vns_c2":      ("VNS Resolución MB", COLOR_VNS_C2),
         }
@@ -767,14 +767,14 @@ else:  # RUN_MODE == "full"
                 ax.set_xticks(range(1, len(method_dict) + 1))
                 ax.set_xticklabels(labels_box, rotation=30, ha="right", fontsize=7)
                 if ax is axes[row_i][0]:
-                    ax.set_ylabel(f"{row_label}\nTiempo (s)", fontsize=9)
+                    ax.set_ylabel(f"{row_label}\nTime (s)", fontsize=9)
                 ax.grid(axis="y", linestyle="--", alpha=0.4)
-        fig.suptitle("Distribución de tiempos por K y método\n(precomputo, resolución DP y resolución VNS)",
+        fig.suptitle("Distribution of times by K and method\n(precomputation, DP solving and VNS solving)",
                      fontsize=13, fontweight="bold")
         plt.tight_layout()
         save(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "fig10_time_boxplots.pdf"))
 
-        print("── Figura 11: Comparativa de Gaps (Train vs Test)")
+        print("── Figura 11: Comparative of Gaps (Train vs Test)")
         fig, axes = plt.subplots(2, 1, figsize=(10, 7), sharex=True, sharey=True)
         gap_med = df.groupby("K")[["gap_train_c1", "gap_train_c2", "gap_test_c1", "gap_test_c2"]].mean()
         width = 0.35
@@ -802,7 +802,7 @@ else:  # RUN_MODE == "full"
         plt.tight_layout()
         save(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", "fig11_gaps_train_vs_test.pdf"))
 
-        print("── Figura 12: Combinada Train MSE e Test MSE")
+        print("── Figura 12: Combined Train MSE and Test MSE")
         summary_train = df.groupby("K")[list(train_methods.keys())].mean()
         summary_test  = df.groupby("K")[list(test_methods.keys())].mean()
         fig, axes = plt.subplots(1, 2, figsize=(14, 6), sharey=True)
