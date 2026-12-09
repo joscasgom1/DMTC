@@ -15,45 +15,31 @@ from sklearn.model_selection import train_test_split
 
 class NodeData:
     def __init__(self, y, X, model=None):
-        """
-        Stores the data and model associated with a single graph node.
-        Args:
-            y: Target variable array for this node.
-            X: Feature matrix for this node.
-            model: model instance. Defaults to None.
-        """
+        """Data and model of a node."""
         self.y = y
         self.X = X
         self.model = model 
 
     def fit(self):
-        """Fits the node's model using its own X and y data."""
+        """Fits the model of the node on its own data."""
         if self.model is not None:
             self.model.fit(self.X, self.y)
 
     def predict(self, X_new):
-        """
-        Returns predictions for new input data using the node's model.
-        Args:
-            X_new: Feature matrix to predict on.
-        """
+        """Predictions of the model of the node."""
         if self.model is None:
             raise ValueError("Model not set for this node")
         return self.model.predict(X_new)
 
 class MT_model_selection:
-    def __init__(self, G, variables, location_info, model=LinearRegression(), test_size=0.0, random_state = 42, loss="mse"):
+    def __init__(self, G, variables, location_info, model=LinearRegression(), test_size=0.0, random_state = 42, loss="mse", split="random"):
         """
-        Initializes the model selection environment: loads node data, fits individual models,
-        and pre-computes self-loss (diagonal of the distance matrix).
-        Args:
-            G: NetworkX graph where nodes represent spatial units with edges defining adjacency.
-            variables: Dict mapping each node to its data as {'X': array, 'y': array}.
-            location_info: Dict mapping each node to its (x, y) spatial coordinates.
-            model: Sklearn-compatible model to clone and fit at each node. Defaults to LinearRegression().
-            test_size: Fraction of data held out as test set. If 0, all data is used for training.
-            random_state: Seed for reproducibility in train/test split.
-            loss: Loss function to use. Supported values: 'mse', 'deviance_poisson'.
+        Model selection (MS): fits one model per node (a clone of model) and the loss of each node with
+        its own model. variables: {node: {'X': array, 'y': array}}; location_info: {node: (x, y)}.
+        loss: 'mse' or 'deviance_poisson'. test_size=0 uses all the data for training.
+        split: test set of each node; 'random', 'temporal' (last test_size fraction, data in
+        chronological order) or 'block' (consecutive observations from a random position, wrapping
+        around).
         """
             
         self.G = G
@@ -64,6 +50,8 @@ class MT_model_selection:
         self.idx_to_node = {idx: node_id for node_id, idx in self.n_idx.items()}
         self.all_nodes_ordered = list(self.G.nodes())
         self.dirty_clusters = set()
+        self.ls_order = ("graft", "split_merge", "refine")
+        self.track_test = False
 
 
         self.GLOBAL_X = [None] * self.n
@@ -78,9 +66,23 @@ class MT_model_selection:
             X_val = variables[node]["X"]
             y_val = variables[node]["y"]
             if test_size > 0:
-                X_tr, X_te, y_tr, y_te = train_test_split(
-                    X_val, y_val, test_size=test_size, random_state=random_state
-                )
+                if split == "temporal":
+                    n_test = max(1, int(round(len(y_val) * test_size)))
+                    X_tr, X_te = X_val[:-n_test], X_val[-n_test:]
+                    y_tr, y_te = y_val[:-n_test], y_val[-n_test:]
+                elif split == "block":
+                    n_obs = len(y_val)
+                    n_test = max(1, int(round(n_obs * test_size)))
+                    start = np.random.RandomState(random_state + idx).randint(n_obs)
+                    test_mask = np.zeros(n_obs, dtype=bool)
+                    test_mask[(start + np.arange(n_test)) % n_obs] = True
+                    X_val, y_val = np.asarray(X_val), np.asarray(y_val)
+                    X_tr, X_te = X_val[~test_mask], X_val[test_mask]
+                    y_tr, y_te = y_val[~test_mask], y_val[test_mask]
+                else:
+                    X_tr, X_te, y_tr, y_te = train_test_split(
+                        X_val, y_val, test_size=test_size, random_state=random_state
+                    )
                 self.GLOBAL_X[idx] = np.array(X_tr)
                 self.GLOBAL_y[idx] = np.array(y_tr)
                 self.TEST_X[idx] = np.array(X_te)
@@ -106,16 +108,7 @@ class MT_model_selection:
                     self.total_distance[idx, idx] = np.sum(self.loss_function(X, y, model))
     
     def plot_graph(self, node_size=200, node_color='skyblue', edge_color='gray', with_labels=True, title="Graph"):
-        """
-        Plots the graph using each node's spatial location as position.
-        If nodes have a 'group' attribute, colors them by group automatically.
-        Args:
-            node_size: Size of the nodes in the plot. Defaults to 200.
-            node_color: Color(s) for the nodes. Overridden if 'group' attribute exists. Defaults to 'skyblue'.
-            edge_color: Color of the edges. Defaults to 'gray'.
-            with_labels: Whether to display node IDs. Defaults to True.
-            title: Title of the plot. Defaults to 'Graph'.
-        """
+        """Draws the graph at the node locations, colored by the 'group' attribute if it exists."""
         
         pos = {node: self.G.nodes[node]['location'] for node in self.G.nodes}
         groups = nx.get_node_attributes(self.G, 'group')
@@ -141,7 +134,7 @@ class MT_model_selection:
         plt.show()
 
     def fit_all(self): 
-        """Refits every node's model using its training data stored in GLOBAL_X and GLOBAL_y."""
+        """Refits the model of every node on its training data."""
         for idx in range(self.n):
             X = self.GLOBAL_X[idx]
             y = self.GLOBAL_y[idx]
@@ -149,15 +142,7 @@ class MT_model_selection:
             model.fit(X, y)
 
     def loss_function(self, X, y, model):
-        """
-        Computes the element-wise loss between true and predicted values.
-        Args:
-            X: Feature matrix.
-            y: True target values.
-            model: Fitted model used for prediction.
-        Returns:
-            Array of per-sample losses (MSE or Poisson deviance depending on self.loss).
-        """
+        """Loss of each observation (squared error or Poisson deviance)."""
         y_pred = model.predict(X) 
         if self.loss=="mse":
             return (y - y_pred) ** 2 
@@ -168,9 +153,8 @@ class MT_model_selection:
 
     def distances(self):
         """
-        Computes the cross-loss distance matrix d[i, j] = loss when node i's data
-        is predicted by node j's model. Only computed for directly connected node pairs (edges).
-        Result is stored in self.distances.
+        d[i, j]: loss of the data of node i with the model of node j, for the pairs of adjacent nodes.
+        Stored in self.distances.
         """
         d_m = np.full((self.n, self.n), np.nan, dtype=float)
         
@@ -193,12 +177,8 @@ class MT_model_selection:
 
     def sol_definition_from_dict(self, assignment_dict):
         """
-        Converts a raw assignment dict (median -> list of nodes) into the standard
-        solution format used throughout VNS, computing the optimal center and cost for each cluster.
-        Args:
-            assignment_dict: Dict {center_node: [list of nodes]}.
-        Returns:
-            Dict {cluster_id: {'nodes': set, 'model': node_id, 'cost': float}}.
+        {center: nodes} -> {cluster_id: {'nodes', 'model' (center node), 'cost'}}, with the best
+        center of every cluster.
         """
         p = len(assignment_dict)
         solution = {
@@ -216,13 +196,7 @@ class MT_model_selection:
         return solution
     
     def _ensure_distances(self, row_indices, col_indices):
-        """
-        Lazily fills missing entries in self.total_distance for the given row/column index pairs.
-        Uses vectorized batch inference to compute cross-losses efficiently.
-        Args:
-            row_indices: List of node indices (rows) to evaluate.
-            col_indices: List of model indices (columns) to evaluate against.
-        """
+        """Computes the missing entries of self.total_distance for the given rows and columns."""
         row_indices_arr = np.array(row_indices)
         unique_cols = np.unique(col_indices)
 
@@ -251,13 +225,8 @@ class MT_model_selection:
 
     def update_cluster_center(self, nodes_set, cluster_id=None):
         """
-        Finds the optimal representative (center) for a set of nodes by minimizing
-        the total within-cluster loss. Fills any missing distance entries as needed.
-        Args:
-            nodes_set: Set of node IDs forming the cluster.
-            cluster_id: Optional cluster ID used to mark the cluster as dirty.
-        Returns:
-            Tuple (best_node_id, min_cost).
+        Center of the cluster: the node whose model gives the lowest loss on the cluster.
+        Returns (center, cost). cluster_id marks the cluster as modified.
         """
         nodes_list = list(nodes_set)
         if not nodes_list: return None, 0.0
@@ -281,33 +250,21 @@ class MT_model_selection:
         return best_model_node_id, min_cost
 
     def _get_fuzzy_candidate(self, solution, n_top=3):
-        """
-        Returns a randomly selected cluster from the top-n worst clusters by cost.
-        This non-deterministic selection helps avoid cycling in the VNS.
-        Args:
-            solution: Current solution dict.
-            n_top: Number of worst clusters to sample from. Defaults to 3.
-        Returns:
-            Cluster ID of the selected candidate.
-        """
+        """Random cluster among the n_top of largest cost (to avoid cycling)."""
         sorted_cids = sorted(solution, key=lambda k: solution[k]['cost'], reverse=True)
         candidates = sorted_cids[:min(n_top, len(sorted_cids))]
         return random.choice(candidates)
 
-    def VNS(self, initial_solution, max_seconds=30, report_test = False, random_state = 42, max_no_improve=None, track_convergence=False):
+    def VNS(self, initial_solution, max_seconds=30, report_test = False, random_state = 42, max_no_improve=None, track_convergence=False,
+            shakings=(1, 2, 3, 4), ls_order=("graft", "split_merge", "refine")):
         """
-        Runs the Variable Neighborhood Search (VNS) metaheuristic to optimize the clustering.
-        Alternates between shaking (diversification) and deep local search (intensification).
-        Args:
-            initial_solution: Starting solution dict in the standard format.
-            max_seconds: Time budget in seconds. Defaults to 30.
-            report_test: If True, prints test cost of the best solution at the end.
-            random_state: Seed for reproducibility. Defaults to 42.
-        Returns:
-            Best solution dict found within the time limit.
+        VNS from initial_solution for max_seconds seconds. shakings: 1 teleport, 2 split-merge,
+        3 branch pruning, 4 random tree; ls_order: order of the local search operators.
+        With track_convergence, the test cost of every new best solution is kept in self.test_log.
         """
         random.seed(random_state)
         np.random.seed(random_state)
+        self.ls_order = ls_order
         
         start_time = time.time()
         current_solution = copy.deepcopy(initial_solution)
@@ -327,6 +284,10 @@ class MT_model_selection:
             "mst_branch_pruning",
             "random_spanning_tree",
         ]
+        shaking_neighborhoods = [env for i, env in enumerate(shaking_neighborhoods, 1) if i in shakings]
+        self.track_test = track_convergence
+        if track_convergence:
+            self.test_log = [(0.0, self.get_global_test_cost(best_global_solution))]
         
         it = 0
         no_improve_iters = 0
@@ -390,13 +351,8 @@ class MT_model_selection:
 
     def neighborhood_mst_branch_pruning(self, solution):
         """
-        Shaking operator (k=4): identifies leaf nodes on the MST of each cluster and
-        attempts to prune contiguous chains of degree-2 nodes into adjacent clusters.
-        Uses a random center selection to avoid getting stuck in symmetric structures.
-        Args:
-            solution: Current solution dict, modified in place.
-        Returns:
-            True if a move was applied, False otherwise.
+        Branch pruning: moves chains of degree-2 nodes that end in a leaf of the spanning tree of a
+        cluster to an adjacent cluster. Returns True if a move was applied.
         """
         n_candidates = 50
         max_depth = 60
@@ -499,14 +455,8 @@ class MT_model_selection:
 
     def deep_local_search(self, solution, start_time=None, max_seconds=None,convergence_log=None, best_global_cost_ref=None):
         """
-        Iterative local search that repeatedly applies neighborhood operators until no improvement is found.
-        Combines outlier grafting, split-and-merge, and boundary refinement.
-        Args:
-            solution: Current solution dict, modified in place.
-            start_time: Reference time for the global time budget check.
-            max_seconds: Maximum allowed elapsed time in seconds.
-        Returns:
-            True if any improvement was made, False otherwise.
+        Grafting, split-merge and boundary refinement until no improvement or the time limit.
+        Returns True if the solution improved.
         """
         total_improvement = False
         
@@ -515,37 +465,28 @@ class MT_model_selection:
                 if (time.time() - start_time) > max_seconds: break
             
             iteration_improved = False
-            
-            if self.neighborhood_split_branch_and_graft_global_outliers_first_improvement(solution):
-                iteration_improved = True
-                total_improvement = True
-                if convergence_log is not None and best_global_cost_ref is not None:
-                    current_cost = sum(d['cost'] for d in solution.values())
-                    if current_cost < best_global_cost_ref[0]:
-                        best_global_cost_ref[0] = current_cost
-                        convergence_log.append((time.time() - start_time, current_cost))
-            
-            if self.neighborhood_split_predictive_merge(solution, check_improvement=True):
-                iteration_improved = True
-                total_improvement = True
-                if convergence_log is not None and best_global_cost_ref is not None:
-                    current_cost = sum(d['cost'] for d in solution.values())
-                    if current_cost < best_global_cost_ref[0]:
-                        best_global_cost_ref[0] = current_cost
-                        convergence_log.append((time.time() - start_time, current_cost))
 
-            cost_before = sum(d['cost'] for d in solution.values())
-            self.refine_boundaries_incremental(solution)
-            cost_after = sum(d['cost'] for d in solution.values())
-            
-            if cost_after < cost_before - 1e-5:
-                iteration_improved = True
-                total_improvement = True
-                if convergence_log is not None and best_global_cost_ref is not None:
-                    current_cost = sum(d['cost'] for d in solution.values())
-                    if current_cost < best_global_cost_ref[0]:
-                        best_global_cost_ref[0] = current_cost
-                        convergence_log.append((time.time() - start_time, current_cost))
+            for op in self.ls_order:
+                if op == "graft":
+                    improved = self.neighborhood_split_branch_and_graft_global_outliers_first_improvement(solution)
+                elif op == "split_merge":
+                    improved = self.neighborhood_split_predictive_merge(solution, check_improvement=True)
+                elif op == "refine":
+                    cost_before = sum(d['cost'] for d in solution.values())
+                    self.refine_boundaries_incremental(solution)
+                    cost_after = sum(d['cost'] for d in solution.values())
+                    improved = cost_after < cost_before - 1e-5
+
+                if improved:
+                    iteration_improved = True
+                    total_improvement = True
+                    if convergence_log is not None and best_global_cost_ref is not None:
+                        current_cost = sum(d['cost'] for d in solution.values())
+                        if current_cost < best_global_cost_ref[0]:
+                            best_global_cost_ref[0] = current_cost
+                            convergence_log.append((time.time() - start_time, current_cost))
+                            if self.track_test:
+                                self.test_log.append((time.time() - start_time, self.get_global_test_cost(solution)))
             
             if not iteration_improved:
                 break
@@ -553,15 +494,7 @@ class MT_model_selection:
         return total_improvement
 
     def search_smart_initial_solution(self, solution, max_iterations=10):
-        """
-        Warm-start constructive phase: iteratively applies Split & Merge in greedy mode
-        to stabilize the topology before entering the main VNS loop.
-        Args:
-            solution: Initial solution dict, modified in place.
-            max_iterations: Maximum number of improvement iterations. Defaults to 10.
-        Returns:
-            The improved solution dict.
-        """
+        """Greedy split-merge on the initial solution, at most max_iterations times."""
         for i in range(max_iterations):
             improved = self.neighborhood_split_predictive_merge(solution, check_improvement=True)
             
@@ -574,14 +507,9 @@ class MT_model_selection:
 
     def neighborhood_teleport_centers(self, solution, check_improvement=True):
         """
-        Structural neighborhood operator: merges the two most similar adjacent clusters
-        (excluding the worst one) and splits the worst cluster into two using its polar nodes.
-        Reassigns all nodes via graph Voronoi.
-        Args:
-            solution: Current solution dict, modified in place.
-            check_improvement: If True, only applies the move if it improves total cost (with 1% margin).
-        Returns:
-            True if the solution was modified, False otherwise.
+        Merges the two most similar adjacent clusters (other than the worst one), splits the worst
+        cluster with two of its nodes as new centers and reassigns all the nodes by graph Voronoi.
+        With check_improvement, only if the cost decreases by more than 1%.
         """
         cluster_ids = list(solution.keys())
         current_centers = [solution[cid]['model'] for cid in cluster_ids]
@@ -699,14 +627,8 @@ class MT_model_selection:
     
     def neighborhood_split_branch_and_graft_global_outliers_first_improvement(self, solution):
         """
-        First-improvement outlier grafting: identifies the globally worst-fitting nodes,
-        attempts to cut them from their cluster and graft them into a neighboring cluster.
-        Applies the first valid move found and returns immediately.
-        Uses a tabu list to avoid repeating recent moves.
-        Args:
-            solution: Current solution dict, modified in place.
-        Returns:
-            True if a move was applied, False otherwise.
+        Grafting: one of the 20 nodes of largest loss is moved, with its branch in the BFS tree from
+        the center, to an adjacent cluster. First improvement, with a tabu list of recent moves.
         """
         import networkx as nx
         import numpy as np
@@ -839,14 +761,9 @@ class MT_model_selection:
 
     def neighborhood_split_predictive_merge(self, solution, check_improvement=True):
         """
-        Split & Merge operator: splits the worst cluster into two parts using polar nodes
-        and multi-source BFS, then merges the most similar pair of adjacent clusters.
-        Args:
-            solution: Current solution dict, modified in place.
-            check_improvement: If True (greedy mode), only applies if cost decreases.
-                            If False (shaking mode), always applies.
-        Returns:
-            True if the solution was modified, False otherwise.
+        Split-merge: splits the worst cluster in two (BFS from two of its nodes) and merges the most
+        similar pair of adjacent clusters. With check_improvement (local search), only if the cost
+        decreases; otherwise (shaking) always.
         """
         import numpy as np
         import networkx as nx
@@ -998,14 +915,7 @@ class MT_model_selection:
             return True
     
     def neighborhood_random_recenter_voronoi(self, solution):
-        """
-        Destructive shaking operator: discards all current cluster centers, picks K new
-        random nodes as centers, and reassigns all nodes via graph Voronoi.
-        Args:
-            solution: Current solution dict, replaced in place.
-        Returns:
-            Always True (move is always applied as a shaking perturbation).
-        """
+        """Shaking: K random centers and graph Voronoi assignment."""
         k_clusters = len(solution)
         all_nodes = list(self.G.nodes())
         
@@ -1021,14 +931,8 @@ class MT_model_selection:
 
     def refine_boundaries_incremental(self, solution):
         """
-        Boundary refinement: for each node on the frontier between clusters, checks if
-        moving it to an adjacent cluster reduces its individual loss. Only topologically
-        safe moves (preserving cluster connectivity) are applied.
-        Only processes clusters marked as dirty since the last call.
-        Args:
-            solution: Current solution dict, modified in place.
-        Returns:
-            The updated solution dict.
+        Moves each boundary node of the modified clusters to an adjacent cluster if this reduces its
+        loss, keeping the clusters connected.
         """
         if not self.dirty_clusters:
             return solution
@@ -1149,14 +1053,7 @@ class MT_model_selection:
         return solution
 
     def _are_neighbors_connected_locally(self, neighbors_list):
-        """
-        Checks whether a list of neighbor nodes form a connected subgraph among themselves.
-        Used as a fast O(k²) connectivity check before attempting a node move.
-        Args:
-            neighbors_list: List of node IDs to check for mutual connectivity.
-        Returns:
-            True if all nodes in the list are connected to each other, False otherwise.
-        """
+        """True if the given nodes form a connected subgraph."""
         if not neighbors_list: return True
         
         neighbors_set = set(neighbors_list)
@@ -1182,16 +1079,9 @@ class MT_model_selection:
 
     def _fast_connectivity_check(self, cluster_nodes_set, node_removing, local_neighbors, center_node):
         """
-        Verifies that each local neighbor of a candidate node can still reach the cluster
-        center via BFS after removing that node. Stops early upon confirmation.
-        Args:
-            cluster_nodes_set: Full set of nodes in the cluster.
-            node_removing: The node being considered for removal.
-            local_neighbors: Neighbors of node_removing that remain in the cluster.
-            center_node: The cluster's representative node.
-        Returns:
-            True if all local neighbors can still reach the center, False otherwise.
-        """        
+        True if, after removing node_removing from the cluster, all its neighbors in the cluster
+        still reach center_node (BFS with early stop).
+        """
         verified_neighbors = set()
         
         for start_node in local_neighbors:
@@ -1225,13 +1115,7 @@ class MT_model_selection:
         return True
 
     def random_dfs(self, target_graph):
-        """
-        Generates a random spanning tree of the given graph using DFS from a random root.
-        Args:
-            target_graph: NetworkX graph to build the tree from.
-        Returns:
-            Undirected spanning tree (NetworkX graph), or None if the graph has no nodes.
-        """
+        """Random DFS spanning tree from a random root (None for an empty graph)."""
         nodos = list(target_graph.nodes())
         if not nodos: return None 
         
@@ -1243,13 +1127,7 @@ class MT_model_selection:
         return arbol_dfs
 
     def random_bfs(self, target_graph):
-        """
-        Generates a random spanning tree of the given graph using BFS from a random root.
-        Args:
-            target_graph: NetworkX graph to build the tree from.
-        Returns:
-            Undirected spanning tree (NetworkX graph), or None if the graph has no nodes.
-        """
+        """Random BFS spanning tree from a random root (None for an empty graph)."""
         nodos = list(target_graph.nodes())
         if not nodos: return None 
         
@@ -1261,15 +1139,7 @@ class MT_model_selection:
         return arbol_bfs
 
     def partition_tree(self, tree, n_clusters):
-        """
-        Cuts a spanning tree into exactly n_clusters components by randomly removing
-        (n_clusters - 1) edges.
-        Args:
-            tree: Undirected spanning tree (NetworkX graph), modified in place.
-            n_clusters: Desired number of partitions.
-        Returns:
-            List of sets, each containing the node IDs of one partition.
-        """
+        """Removes n_clusters-1 random edges of the tree and returns the node sets of the components."""
 
         cortes_necesarios = n_clusters - 1
         
@@ -1291,14 +1161,8 @@ class MT_model_selection:
 
     def neighborhood_random_spanning_tree(self, solution):
         """
-        Destructive shaking operator: builds a random spanning tree (Kruskal with
-        random edge weights in (0,1]) and removes k-1 edges at random to produce
-        K connected components. Guarantees asymptotic completeness — any valid
-        connected partition can be generated with positive probability.
-        Args:
-            solution: Current solution dict, replaced in place.
-        Returns:
-            Always True (move is always applied as a shaking perturbation).
+        Shaking: K components of a random spanning tree (Kruskal with random weights) after removing
+        K-1 random edges. Any connected partition can be reached.
         """
         k_clusters = len(solution)
 
@@ -1362,14 +1226,7 @@ class MT_model_selection:
         return True
 
     def _assign_voronoi_on_graph(self, centers_list):
-        """
-        Assigns each graph node to its nearest center using graph-distance Voronoi
-        (multi-source Dijkstra with unit edge weights).
-        Args:
-            centers_list: List of node IDs to use as cluster seeds.
-        Returns:
-            Dict {center_index: set_of_assigned_nodes}.
-        """
+        """Each node to its nearest center in number of edges: {center index: nodes}."""
 
         assignment_sets = {i: set() for i in range(len(centers_list))}
         min_costs = {}
@@ -1397,16 +1254,7 @@ class MT_model_selection:
         return assignment_sets
 
     def _bfs_check_path(self, available_nodes_set, start_node, target_node):
-        """
-        Checks whether a path exists between start_node and target_node using only
-        nodes within available_nodes_set. Stops as soon as target is reached.
-        Args:
-            available_nodes_set: Set of nodes that can be traversed.
-            start_node: Starting node for the BFS.
-            target_node: Goal node to reach.
-        Returns:
-            True if a path exists, False otherwise.
-        """
+        """True if target_node can be reached from start_node through available_nodes_set."""
         if start_node == target_node: return True
         if start_node not in available_nodes_set: return False
         
@@ -1425,24 +1273,14 @@ class MT_model_selection:
     
     def generate_dfs_cut_initial_solution(self, n_clusters, max_retries=50, seed=None):
         """
-        Generates a valid initial solution by randomly partitioning a DFS spanning tree
-        and selecting the optimal center for each partition.
-        
-        Args:
-            n_clusters: Number of clusters to generate.
-            max_retries: Maximum number of random attempts to find a mathematically valid 
-                         partition before giving up. Defaults to 50.
-            seed: Random seed for reproducibility. Defaults to None.
-            
-        Returns:
-            Solution dict in the standard format, or None if no valid partition was found.
+        Initial solution: n_clusters-1 random edges removed from a DFS spanning tree, retried up to
+        max_retries times until every cluster has a finite cost (None otherwise).
         """
         if seed is not None:
             np.random.seed(seed)      
             random.seed(seed)
         
         for attempt in range(max_retries):
-            # Solo usamos DFS
             tree = self.random_dfs(self.G) 
                 
             if tree is None: 
@@ -1459,7 +1297,7 @@ class MT_model_selection:
             for i, nodes_set in enumerate(components):
                 best_center, cost = self.update_cluster_center(nodes_set, cluster_id=i)
                 
-                # Si el coste es infinito, la partición no es válida para modelar
+                # a cluster whose model cannot be fitted makes the partition invalid
                 if cost == float('inf'):
                     valid_partition = False
                     break
@@ -1471,7 +1309,6 @@ class MT_model_selection:
                 }
                 total_partition_cost += cost
             
-            # Si todos los clusters de esta partición son válidos, hemos terminado
             if valid_partition:
                 return solution
             
@@ -1479,14 +1316,7 @@ class MT_model_selection:
         return None
     
     def plot_focus_node(self, solution_dict, target_node_id, title="DEBUG MODE"):
-        """
-        Debug visualization: highlights a single target node with a large red-bordered marker
-        while rendering all other nodes as nearly invisible.
-        Args:
-            solution_dict: Current solution dict used for cluster color assignment.
-            target_node_id: The node ID to highlight.
-            title: Title of the plot. Defaults to 'MODO DEBUG'.
-        """
+        """Draws the solution with only target_node_id visible (for debugging)."""
 
         cmap = plt.get_cmap('tab20')
         pos = {node: self.G.nodes[node]['location'] for node in self.G.nodes}
@@ -1550,14 +1380,8 @@ class MT_model_selection:
 
     def plot_vns_solution(self, solution_dict, highlight_nodes=None, title="Final VNS solution", mode="solid", test_error = False):
         """
-        Visualizes the VNS clustering solution on the graph. Cluster centers are drawn
-        with black borders; highlighted nodes are drawn in red. Supports two visual modes.
-        Args:
-            solution_dict: Solution dict to visualize.
-            highlight_nodes: Optional list of node IDs to emphasize with red borders.
-            title: Title of the plot. Defaults to 'Final VNS Solution'.
-            mode: 'solid' for dense opaque nodes (small/medium graphs) or 'xray' for transparent nodes (large graphs).
-            test_error: If True, also computes and shows test cost in the title.
+        Draws the clusters of the solution; highlight_nodes in red, mode 'solid' or 'xray'
+        (transparent nodes, for large graphs), and the test cost in the title if test_error.
         """
 
         highlight_set = set(highlight_nodes) if highlight_nodes else set()
@@ -1673,14 +1497,7 @@ class MT_model_selection:
         plt.show()
 
     def get_global_test_cost(self, solution):
-        """
-        Computes the total out-of-sample loss (SSE) of the solution using each node's held-out test data.
-        Each node is evaluated using its cluster representative's model.
-        Args:
-            solution: Current solution dict.
-        Returns:
-            Total test loss as a float.
-        """
+        """Test loss of the solution, each node predicted with the model of its center."""
         total_test_cost = 0.0
         
         for cid, data in solution.items():
@@ -1700,12 +1517,7 @@ class MT_model_selection:
         return total_test_cost
 
     def print_model_details(self, solution):
-        """
-        Prints a formatted summary of each cluster's representative model,
-        including its coefficients (linear models) or feature importances (tree-based models).
-        Args:
-            solution: Current solution dict.
-        """
+        """Prints the coefficients or feature importances of the model of the center of each cluster."""
         for cid, data in solution.items():
             center_node_id = data['model'] 
             n_nodes = len(data['nodes'])
@@ -1743,15 +1555,9 @@ class MT_model_selection:
 
     def calculate_beta_recovery_error(self, solution, station_df, metric='mse'):
         """
-        Computes the average coefficient recovery error between the cluster representative's
-        estimated betas and the true ground-truth betas stored in a reference dataframe.
-        Handles sklearn Pipelines with StandardScaler automatically.
-        Args:
-            solution: Current solution dict.
-            station_df: DataFrame with columns 'ID', 'beta_1', 'beta_2', 'beta_3' for ground truth.
-            metric: Error metric to use, either 'mse' or 'mae'. Defaults to 'mse'.
-        Returns:
-            Mean recovery error across all nodes.
+        Mean error ('mse' or 'mae') between the coefficients of the model of the center of each node
+        (back to the original scale if standardized) and the true ones in station_df (columns
+        beta_1..beta_3).
         """
         errors = []
         
@@ -1788,14 +1594,8 @@ class MT_model_selection:
 
     def validate_ground_truth(self, solution, true_labels, true_betas=None):
         """
-        Compares the VNS solution against the true cluster labels using the Hungarian algorithm
-        to find the optimal cluster matching. Optionally compares estimated vs true coefficients.
-        Args:
-            solution: Solution dict returned by VNS.
-            true_labels: Dict {node_id: true_cluster_id} with ground-truth assignments.
-            true_betas: Optional dict {true_cluster_id: array_of_betas} for coefficient comparison.
-        Returns:
-            Tuple (mapping, accuracy, total_mae) where mapping is the optimal cluster correspondence.
+        Matches the clusters with the true ones (Hungarian algorithm) and returns
+        (mapping, accuracy, mae of the coefficients if true_betas is given).
         """
         pred_clusters = {cid: data['nodes'] for cid, data in solution.items()}
         true_clusters = {}
@@ -1859,14 +1659,7 @@ class MT_model_selection:
         return mapping, accuracy, mae_t
 
     def score(self, solution, split='train'):
-        """
-        Computes the global R² of the solution, using either training or test data.
-        Args:
-            solution: Current solution dict.
-            split: 'train' for in-sample R² or 'test' for out-of-sample R². Defaults to 'train'.
-        Returns:
-            Global R² score as a float.
-        """
+        """R2 on the training or test data."""
         
         y_true_all = []
         y_pred_all = []
@@ -1898,12 +1691,7 @@ class MT_model_selection:
     
 class SpatialDP_model_selection:
     def __init__(self, multitask_env):
-        """
-        Initializes the Dynamic Programming solver for path/cycle-structured graphs.
-        Args:
-            multitask_env: A fitted MT_model_selection instance providing the graph,
-                        distance matrix, and cost computation methods.
-        """
+        """Exact DP of MS on paths and cycles."""
         self.env = multitask_env
         self.n = multitask_env.n
         self.ordered_nodes = []
@@ -1911,12 +1699,7 @@ class SpatialDP_model_selection:
         self.is_cycle = False 
 
     def validate_and_order(self):
-        """
-        Detects whether the graph is a simple path or a cycle and orders nodes sequentially.
-        This ordering is required for the DP to be applicable.
-        Returns:
-            True if the graph is a valid path or cycle, False otherwise.
-        """
+        """Orders the nodes if the graph is a path or a cycle; False otherwise."""
         degrees = [d for n, d in self.env.G.degree()]
         
         self.is_cycle = all(d == 2 for d in degrees)
@@ -1948,12 +1731,12 @@ class SpatialDP_model_selection:
 
     def precompute_costs(self):
         """
-        Pre-computes the optimal cost for every possible contiguous node segment [i, j].
-        The cost of a segment is the minimum total loss when using the best internal node as representative.
-        Results are cached in self.memo_costs keyed by frozenset of node IDs.
+        Cost of every segment of consecutive nodes (loss with its best center), stored in
+        self.memo_costs.
         """
         self.memo_costs = {} 
         n_nodes = len(self.ordered_nodes)
+        self.seg_cost = np.full((n_nodes, n_nodes), np.inf)
         count = 0
         
         for length in range(1, n_nodes + 1):
@@ -1968,7 +1751,9 @@ class SpatialDP_model_selection:
                 segment_nodes = [self.ordered_nodes[idx] for idx in indices_seq]
                 
                 nodes_set_key = frozenset(segment_nodes)
-                if nodes_set_key in self.memo_costs: continue
+                if nodes_set_key in self.memo_costs:
+                    self.seg_cost[i, length - 1] = self.memo_costs[nodes_set_key]
+                    continue
                 
                 idxs_matrix = [self.env.n_idx[n] for n in segment_nodes]
                 
@@ -1980,19 +1765,15 @@ class SpatialDP_model_selection:
                 cost = np.min(col_sums)
                 
                 self.memo_costs[nodes_set_key] = cost
+                self.seg_cost[i, length - 1] = cost
                 count += 1
                 
         print(f"Pre-calculation completed. {count} evaluated segments.")
 
     def solve(self, k_clusters=None, lambda_penalty=None):
         """
-        Solves the optimal segmentation problem using the pre-computed cost matrix.
-        For cycles, tries all N rotations to find the global optimum.
-        Args:
-            k_clusters: Fixed number of clusters. Use this OR lambda_penalty.
-            lambda_penalty: Penalization per cluster (Lagrangian relaxation). Use this OR k_clusters.
-        Returns:
-            Solution dict in the standard VNS format, or None if no valid solution was found.
+        Optimal partition with k_clusters segments, or with a penalty lambda_penalty per cluster.
+        On a cycle, all the rotations are tried. None if there is no valid solution.
         """
         best_points, best_seq = None, None
         min_total = float('inf')
@@ -2011,10 +1792,7 @@ class SpatialDP_model_selection:
             
             local_mat = np.full((n, n), np.inf)
             for r in range(n):
-                for c in range(r, n):
-                    seg_nodes = frozenset(seq[r:c+1])
-                    if seg_nodes in self.memo_costs:
-                        local_mat[r, c] = self.memo_costs[seg_nodes]
+                local_mat[r, r:] = self.seg_cost[(i + r) % n, :n - r]
             
             try:
                 if k_clusters is not None:
@@ -2037,16 +1815,7 @@ class SpatialDP_model_selection:
         return self._reconstruct(best_seq, best_points)
 
     def _solve_linear_k(self, n, k, mat):
-        """
-        Standard DP segmentation with a fixed number of clusters k.
-        Finds the minimum-cost partition of n nodes into exactly k contiguous segments.
-        Args:
-            n: Number of nodes in the sequence.
-            k: Number of desired clusters.
-            mat: Upper-triangular cost matrix where mat[i, j] is the cost of segment [i..j].
-        Returns:
-            Tuple (breakpoints_list, total_cost).
-        """
+        """DP with exactly k segments; mat[i, j] is the cost of segment i..j. Returns (breakpoints, cost)."""
         dp = np.full((k + 1, n + 1), float('inf'))
         parent = np.zeros((k + 1, n + 1), dtype=int)
         
@@ -2054,13 +1823,12 @@ class SpatialDP_model_selection:
             dp[1][i] = mat[0, i-1]
             
         for kk in range(2, k + 1):
-            for i in range(1, n + 1):
-                for j in range(kk - 1, i):
-                    if mat[j, i-1] == float('inf'): continue
-                    val = dp[kk-1][j] + mat[j, i-1]
-                    if val < dp[kk][i]:
-                        dp[kk][i] = val
-                        parent[kk][i] = j
+            for i in range(kk, n + 1):
+                vals = dp[kk-1][kk-1:i] + mat[kk-1:i, i-1]
+                j = np.argmin(vals)
+                if vals[j] < dp[kk][i]:
+                    dp[kk][i] = vals[j]
+                    parent[kk][i] = kk - 1 + j
                         
         if dp[k][n] == float('inf'): raise ValueError("Inf")
         
@@ -2073,27 +1841,17 @@ class SpatialDP_model_selection:
         return points[::-1], dp[k][n]
 
     def _solve_linear_lambda(self, n, lam, mat):
-        """
-        DP segmentation with a per-cluster penalty term (Lagrangian relaxation).
-        Finds the minimum-cost partition where each added cluster pays a fixed penalty lambda.
-        Args:
-            n: Number of nodes in the sequence.
-            lam: Penalty added per cluster.
-            mat: Upper-triangular cost matrix where mat[i, j] is the cost of segment [i..j].
-        Returns:
-            Tuple (breakpoints_list, total_cost).
-        """
+        """DP with penalty lam per segment; mat[i, j] is the cost of segment i..j. Returns (breakpoints, cost)."""
         dp = np.full(n + 1, float('inf'))
         parent = np.zeros(n + 1, dtype=int)
         dp[0] = 0
         
         for i in range(1, n + 1):
-            for j in range(i):
-                if mat[j, i-1] == float('inf'): continue
-                val = dp[j] + mat[j, i-1] + lam
-                if val < dp[i]:
-                    dp[i] = val
-                    parent[i] = j
+            vals = dp[:i] + mat[:i, i-1] + lam
+            j = np.argmin(vals)
+            if vals[j] < dp[i]:
+                dp[i] = vals[j]
+                parent[i] = j
                     
         if dp[n] == float('inf'): raise ValueError("Inf")
         
@@ -2107,15 +1865,7 @@ class SpatialDP_model_selection:
         return points, dp[n]
     
     def _reconstruct(self, seq, points):
-        """
-        Reconstructs the standard solution dict from the DP breakpoints.
-        Calls update_cluster_center on each segment to identify the optimal representative.
-        Args:
-            seq: Ordered list of nodes for this rotation/configuration.
-            points: List of breakpoint indices delimiting each segment.
-        Returns:
-            Solution dict {cluster_id: {'nodes': set, 'model': node_id, 'cost': float}}.
-        """
+        """Solution from the breakpoints, with the best center of every segment."""
         sol = {}
         total_real_cost = 0.0
 
