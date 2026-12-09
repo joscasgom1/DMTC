@@ -92,7 +92,18 @@ Most experiment scripts accept a list of values of K as last argument (e.g. `pyt
 
 1. Clone the repository:
 ```bash
-   git clone <repository-url>
-   cd <repository-dir>
+   git clone https://github.com/joscasgom1/DMTC.git
+   cd DMTC
 ```
-2. Install the Python packages of `requirements.txt` and, for DTFLR and the methods of the RMTL package, R with the packages `MASS`, `Matrix`, `ape`, `tidyr`, `dplyr`, `plyr`, `expm`, `reshape` and `RMTL`.
+2. Install the Python packages of `requirements.txt` (Python 3.11):
+```bash
+   pip install -r requirements.txt
+```
+3. For DTFLR and the methods of the RMTL package, install R (4.5) with the packages `MASS`, `Matrix`, `ape`, `tidyr`, `dplyr`, `plyr`, `expm`, `reshape` and `RMTL`.
+
+## Reproducibility
+
+The VNS stops after a time limit, so the number of iterations, and therefore the solutions, depend on the speed and the load of the computer: the same seeds may lead to slightly different results on another machine, and the running times depend on the hardware. The DP, the baselines and the data partitions do not depend on it. The results of the paper were obtained on an Apple M1 Max with Python 3.11.9, R 4.5.2 and the versions of `requirements.txt`, with one thread per run:
+```bash
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+```
