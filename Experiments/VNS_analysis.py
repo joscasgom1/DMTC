@@ -331,7 +331,7 @@ if RUN_MODE == "convergence":
         ax.set_title(f"K = {k}", fontsize=12)
         ax.set_xlabel("Time (s)", fontsize=12)
         ax.grid(linestyle="--", alpha=0.35)
-    axes[0].set_ylabel("Gap (%) to DP optimum — Train Set", fontsize=12)
+    axes[0].set_ylabel("Optimality gap (%)", fontsize=12)
     axes[0].legend(fontsize=11, loc="upper right")
     plt.tight_layout()
     plt.savefig(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "images", f"exp{3 if DATASET == 'bike' else 2}_gap_time.pdf"), dpi=150, bbox_inches="tight")

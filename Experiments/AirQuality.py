@@ -339,7 +339,7 @@ for ax, title, series in time_panels:
         ax.plot(vals.index, vals.values, label=label, color=color,
                 linestyle=ls, marker=marker, linewidth=2, markersize=7)
     ax.set_xlabel("Number of clusters K", fontsize=11)
-    ax.set_ylabel("Time (seconds)", fontsize=11)
+    ax.set_ylabel("Time (s)", fontsize=11)
     ax.set_title(title, fontsize=12, fontweight="bold")
     ax.legend(fontsize=9)
     ax.grid(linestyle="--", alpha=0.4)

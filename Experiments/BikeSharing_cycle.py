@@ -482,7 +482,7 @@ def plot_times():
         ax.grid(axis='y', linestyle='--', alpha=0.4)
         ax.legend(fontsize=8, loc='best')
         if ax == axes[0]:
-            ax.set_ylabel("Time (seconds)", fontsize=11)
+            ax.set_ylabel("Time (s)", fontsize=11)
     
     plt.tight_layout()
     os.makedirs(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'images'), exist_ok=True)
